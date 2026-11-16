@@ -46,10 +46,10 @@ class RealIntegrationTest(unittest.TestCase):
         with zipfile.ZipFile(path, 'w') as archive:
             archive.writestr('META-INF/MANIFEST.MF', manifest or (
                 'Manifest-Version: 1.0\r\nMain-Class: org.springframework.boot.loader.launch.JarLauncher\r\n'
-                'Start-Class: com.hanyang.backend.BackendApplication\r\n'))
-            archive.writestr('BOOT-INF/classes/com/hanyang/backend/BackendApplication.class', b'production-placeholder')
+                'Start-Class: com.portfolio.backend.BackendApplication\r\n'))
+            archive.writestr('BOOT-INF/classes/com/portfolio/backend/BackendApplication.class', b'production-placeholder')
             # TestController is a legitimate production class, not a test fixture.
-            archive.writestr('BOOT-INF/classes/com/hanyang/backend/TestController.class', b'production-placeholder')
+            archive.writestr('BOOT-INF/classes/com/portfolio/backend/TestController.class', b'production-placeholder')
             if extra:
                 archive.writestr(extra, b'not-executed')
         path.chmod(0o600)
@@ -303,9 +303,9 @@ class RealIntegrationTest(unittest.TestCase):
         path, digest = cli.validate_jar(self.jar())
         self.assertEqual(64, len(digest))
         self.assertEqual(self.base / 'backend.jar', path)
-        bad = ['BOOT-INF/classes/com/hanyang/backend/smoke/EstateDemoServerKt.class',
-               'BOOT-INF/classes/com/hanyang/backend/FooTest.class',
-               'BOOT-INF/classes/com/hanyang/backend/FooTest$Inner.class',
+        bad = ['BOOT-INF/classes/com/portfolio/backend/smoke/EstateDemoServerKt.class',
+               'BOOT-INF/classes/com/portfolio/backend/FooTest.class',
+               'BOOT-INF/classes/com/portfolio/backend/FooTest$Inner.class',
                'BOOT-INF/classes/application-test.yaml', 'BOOT-INF/lib/junit-jupiter-5.jar',
                'BOOT-INF/lib/spring-boot-starter-test-4.jar', 'BOOT-INF/lib/h2-2.jar']
         for extra in bad:

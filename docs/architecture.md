@@ -26,7 +26,7 @@ erDiagram
     VERIFIED_LOCATION o|--o{ UNIT : locates
 ```
 
-이 그림은 책임 관계를 요약한다. 사진 자산은 sourceModelId가 없을 수 있고, 공간별 모델 선택은 Listing의 선택 데이터로 보관한다. 실제 제약은 [엔티티](../src/main/kotlin/com/hanyang/backend/domain/)와 [Flyway SQL](../src/main/resources/db/migration/)을 기준으로 한다.
+이 그림은 책임 관계를 요약한다. 사진 자산은 sourceModelId가 없을 수 있고, 공간별 모델 선택은 Listing의 선택 데이터로 보관한다. 실제 제약은 [엔티티](../src/main/kotlin/com/portfolio/backend/domain/)와 [Flyway SQL](../src/main/resources/db/migration/)을 기준으로 한다.
 
 ## 요청과 저장 흐름
 

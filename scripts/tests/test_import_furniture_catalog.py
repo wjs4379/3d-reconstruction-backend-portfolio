@@ -90,7 +90,7 @@ class FurnitureImportTests(unittest.TestCase):
                 catalog.read_verified(self.source, definition)
 
     def test_python_and_backend_catalog_pins_remain_identical(self):
-        kotlin = (Path(__file__).resolve().parents[2] / 'src/main/kotlin/com/hanyang/backend/domain/furniture/FurnitureCatalog.kt').read_text()
+        kotlin = (Path(__file__).resolve().parents[2] / 'src/main/kotlin/com/portfolio/backend/domain/furniture/FurnitureCatalog.kt').read_text()
         self.patch.stop()
         try:
             self.assertEqual(6, len(catalog.CATALOG))

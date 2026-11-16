@@ -18,9 +18,9 @@ EXIF 회전 사진은 파일을 다시 인코딩하지 않고 실제 표시 폭�
 
 **한계.** SHA는 동일 bytes를 검출한다. 재인코딩된 같은 사진, 동일한 실제 방인지, 충분한 시점 겹침을 보증하는 검사는 아니다. 매물 사진 갤러리나 수동 GLB 업로드에도 네 장을 강제하지 않는다.
 
-코드: [분석 접수](../src/main/kotlin/com/hanyang/backend/domain/model3d/ManagedModelService.kt), [미디어 검증](../src/main/kotlin/com/hanyang/backend/domain/media/MediaValidation.kt), [V5](../src/main/resources/db/migration/V5__verified_image_dimensions.sql).
+코드: [분석 접수](../src/main/kotlin/com/portfolio/backend/domain/model3d/ManagedModelService.kt), [미디어 검증](../src/main/kotlin/com/portfolio/backend/domain/media/MediaValidation.kt), [V5](../src/main/resources/db/migration/V5__verified_image_dimensions.sql).
 
-검사: [네 장 DTO](../src/test/kotlin/com/hanyang/backend/domain/model3d/ManagedAnalyzeRequestValidationTest.kt), [미디어 흐름](../src/test/kotlin/com/hanyang/backend/domain/media/MediaWorkflowIntegrationTest.kt), [사진 metadata](../src/test/kotlin/com/hanyang/backend/domain/media/MediaImageMetadataIntegrationTest.kt).
+검사: [네 장 DTO](../src/test/kotlin/com/portfolio/backend/domain/model3d/ManagedAnalyzeRequestValidationTest.kt), [미디어 흐름](../src/test/kotlin/com/portfolio/backend/domain/media/MediaWorkflowIntegrationTest.kt), [사진 metadata](../src/test/kotlin/com/portfolio/backend/domain/media/MediaImageMetadataIntegrationTest.kt).
 
 ## 2. 분석뿐 아니라 보정·재구성도 재전송할 수 있게 만들기
 
@@ -41,9 +41,9 @@ AI의 좌표 생성 완료와 검증된 GLB 저장 완료는 다르다. callback
 
 **한계.** at-least-once 전달이다. 수신 AI도 멱등성을 지켜야 하며 GPU 연산이 물리적으로 한 번만 실행된다고 보장하지 않는다. AI 복구는 저장 입력부터 단계 재계산하는 방식이며 중단된 CUDA 연산의 중간 지점 재개가 아니다.
 
-코드: [Outbox 전달](../src/main/kotlin/com/hanyang/backend/domain/model3d/outbox/OutboxDispatchService.kt), [선점·조건부 반영](../src/main/kotlin/com/hanyang/backend/domain/model3d/outbox/OutboxEventRepository.kt), [상태 전이](../src/main/kotlin/com/hanyang/backend/domain/model3d/Room3DModelService.kt).
+코드: [Outbox 전달](../src/main/kotlin/com/portfolio/backend/domain/model3d/outbox/OutboxDispatchService.kt), [선점·조건부 반영](../src/main/kotlin/com/portfolio/backend/domain/model3d/outbox/OutboxEventRepository.kt), [상태 전이](../src/main/kotlin/com/portfolio/backend/domain/model3d/Room3DModelService.kt).
 
-검사: [트랜잭션](../src/test/kotlin/com/hanyang/backend/domain/model3d/outbox/OutboxTransactionIntegrationTest.kt), [보정 재전송](../src/test/kotlin/com/hanyang/backend/domain/model3d/outbox/OutboxCorrectionRecoveryIntegrationTest.kt), [모델 흐름](../src/test/kotlin/com/hanyang/backend/domain/model3d/Room3DModelWorkflowTest.kt).
+검사: [트랜잭션](../src/test/kotlin/com/portfolio/backend/domain/model3d/outbox/OutboxTransactionIntegrationTest.kt), [보정 재전송](../src/test/kotlin/com/portfolio/backend/domain/model3d/outbox/OutboxCorrectionRecoveryIntegrationTest.kt), [모델 흐름](../src/test/kotlin/com/portfolio/backend/domain/model3d/Room3DModelWorkflowTest.kt).
 
 ## 3. 업로드 URL이 아닌 검증한 bytes를 완료 자산으로 고정하기
 
@@ -57,9 +57,9 @@ AI의 좌표 생성 완료와 검증된 GLB 저장 완료는 다르다. callback
 
 **한계.** 객체 저장소 쓰기와 DB commit은 하나의 원자적 트랜잭션이 아니다. 실패·경쟁 패자의 파일은 best-effort로 정리하며 장애 시 orphan object가 남을 수 있다. GLB 형식 검사는 실제 방 치수나 AI 품질 검증을 대신하지 않는다.
 
-코드: [미디어 서비스](../src/main/kotlin/com/hanyang/backend/domain/media/MediaService.kt), [GLB 검증](../src/main/kotlin/com/hanyang/backend/domain/media/GlbValidation.kt), [소유권·선택 모델](../src/main/kotlin/com/hanyang/backend/domain/listing/ListingService.kt).
+코드: [미디어 서비스](../src/main/kotlin/com/portfolio/backend/domain/media/MediaService.kt), [GLB 검증](../src/main/kotlin/com/portfolio/backend/domain/media/GlbValidation.kt), [소유권·선택 모델](../src/main/kotlin/com/portfolio/backend/domain/listing/ListingService.kt).
 
-검사: [미디어 통합](../src/test/kotlin/com/hanyang/backend/domain/media/MediaWorkflowIntegrationTest.kt), [GLB 경계값](../src/test/kotlin/com/hanyang/backend/domain/media/GlbValidationTest.kt), [동시 다운로드](../src/test/kotlin/com/hanyang/backend/domain/media/MediaDownloadConcurrencyTest.kt).
+검사: [미디어 통합](../src/test/kotlin/com/portfolio/backend/domain/media/MediaWorkflowIntegrationTest.kt), [GLB 경계값](../src/test/kotlin/com/portfolio/backend/domain/media/GlbValidationTest.kt), [동시 다운로드](../src/test/kotlin/com/portfolio/backend/domain/media/MediaDownloadConcurrencyTest.kt).
 
 ## 4. “DB가 남는다”에서 “별도 환경에 복원된다”까지 확인하기
 
@@ -77,7 +77,7 @@ AI의 좌표 생성 완료와 검증된 GLB 저장 완료는 다르다. callback
 
 코드: [이행 파일](../src/main/resources/db/migration), [백업 fingerprint](../scripts/backup_database_fingerprint.py), [격리 복원](../scripts/verify_local_backup.py), [실제 연동 실행기](../scripts/real_integration.py), [AI PC 연결](../scripts/local_ai_connection.py).
 
-검사: [MySQL 이행](../src/test/kotlin/com/hanyang/backend/migration/MySqlMigrationIntegrationTest.kt), [복원 보호](../scripts/tests/test_verify_local_backup.py), [실행 환경 보호](../scripts/tests/test_real_integration.py).
+검사: [MySQL 이행](../src/test/kotlin/com/portfolio/backend/migration/MySqlMigrationIntegrationTest.kt), [복원 보호](../scripts/tests/test_verify_local_backup.py), [실행 환경 보호](../scripts/tests/test_real_integration.py).
 
 ## 담당 범위와 AI 도구 사용
 

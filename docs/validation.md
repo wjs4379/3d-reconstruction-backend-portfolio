@@ -32,7 +32,7 @@ python3 -B -m unittest discover -s deploy/tests -p 'test_*.py' -v
 node --test integration/tests/*.test.mjs
 ```
 
-일반 서비스/JPA 시험은 H2를 사용한다. [MySQL 이행 검사](../src/test/kotlin/com/hanyang/backend/migration/MySqlMigrationIntegrationTest.kt)는 Docker 또는 별도로 준비한 격리 MySQL 테스트 schema가 필요하다. 환경 부족으로 skip됐다면 MySQL 검증 성공으로 계산하지 않는다. 테스트 schema를 정리하므로 앱 DB에 연결해 실행하지 않는다.
+일반 서비스/JPA 시험은 H2를 사용한다. [MySQL 이행 검사](../src/test/kotlin/com/portfolio/backend/migration/MySqlMigrationIntegrationTest.kt)는 Docker 또는 별도로 준비한 격리 MySQL 테스트 schema가 필요하다. 환경 부족으로 skip됐다면 MySQL 검증 성공으로 계산하지 않는다. 테스트 schema를 정리하므로 앱 DB에 연결해 실행하지 않는다.
 
 모의 제공자·AI HTTP 서버는 오류·응답 순서·중복 전달을 재현하기 위한 도구다. 실제 OAuth 로그인이나 추론 성능의 대체 증거가 아니다.
 

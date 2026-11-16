@@ -215,8 +215,8 @@ def validate_jar(value):
             raw = archive.read(manifest_info).decode('utf-8').replace('\r\n', '\n').replace('\n ', '')
             manifest = dict(line.split(': ', 1) for line in raw.splitlines() if ': ' in line)
             if (manifest.get('Main-Class') != 'org.springframework.boot.loader.launch.JarLauncher' or
-                    manifest.get('Start-Class') != 'com.hanyang.backend.BackendApplication' or
-                    'BOOT-INF/classes/com/hanyang/backend/BackendApplication.class' not in names):
+                    manifest.get('Start-Class') != 'com.portfolio.backend.BackendApplication' or
+                    'BOOT-INF/classes/com/portfolio/backend/BackendApplication.class' not in names):
                 raise IntegrationError('PRODUCTION_BOOT_JAR_REQUIRED')
     except IntegrationError:
         raise

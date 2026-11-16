@@ -29,7 +29,7 @@ POST /api/v2/media/upload-sessions
 3. POST /api/v2/media/upload-sessions/{id}/complete로 내용 검증 후 MediaAssetView.id를 받는다.
 4. 서로 다른 사진 네 장에 대해 반복한다. session ID와 완료 asset ID는 다르다.
 
-서버는 checksum·이미지 표시 크기·EXIF 방향·소유권을 확인한다. 같은 사진을 반복한 분석, 형식·크기 불일치와 다른 호실 자산은 거절한다. 세부 필드는 [MediaDto](../src/main/kotlin/com/hanyang/backend/domain/media/MediaDto.kt)를 본다.
+서버는 checksum·이미지 표시 크기·EXIF 방향·소유권을 확인한다. 같은 사진을 반복한 분석, 형식·크기 불일치와 다른 호실 자산은 거절한다. 세부 필드는 [MediaDto](../src/main/kotlin/com/portfolio/backend/domain/media/MediaDto.kt)를 본다.
 
 ## 분석·상태·보정·재구성
 
@@ -91,7 +91,7 @@ SUCCESS만 확인하지 말고 실제 점·선·방의 표시도 확인한다. �
 | PUT / DELETE | /api/v2/listings/{listingId}/favorite | 관심 매물 |
 | POST | /api/v2/listings/{listingId}/inquiries | 문의 |
 
-공간별 modelSelections는 spaceId/selectedModelId/modelAssetId를 함께 지정한다. 서로 다른 작업과 자산을 임의 연결하지 않는다. 버전 충돌 때는 최신 값을 확인하고 사용자 의도에 맞게 다시 처리한다. [ListingDto](../src/main/kotlin/com/hanyang/backend/domain/listing/ListingDto.kt)를 기준으로 필수 필드를 확인한다.
+공간별 modelSelections는 spaceId/selectedModelId/modelAssetId를 함께 지정한다. 서로 다른 작업과 자산을 임의 연결하지 않는다. 버전 충돌 때는 최신 값을 확인하고 사용자 의도에 맞게 다시 처리한다. [ListingDto](../src/main/kotlin/com/portfolio/backend/domain/listing/ListingDto.kt)를 기준으로 필수 필드를 확인한다.
 
 ## AI 내부 통신
 

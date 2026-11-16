@@ -2,7 +2,7 @@
 
 [![Backend CI](https://github.com/wjs4379/3d-reconstruction-backend-portfolio/actions/workflows/Backend%20CI.yml/badge.svg?branch=main)](https://github.com/wjs4379/3d-reconstruction-backend-portfolio/actions/workflows/Backend%20CI.yml)
 
-같은 방을 서로 다른 방향에서 찍은 **사진 4장 → AI 분석 → 사용자 보정 → AI 재구성 → 가구 수동 배치 → GLB 저장**을 부동산 매물 탐색에 연결하는 3인 졸업프로젝트입니다.
+같은 방을 서로 다른 방향에서 찍은 **사진 4장 → AI 분석 → 사용자 보정 → AI 재구성 → 가구 수동 배치 → GLB 저장**을 부동산 매물 탐색에 연결하는 3인 팀 프로젝트입니다.
 
 이 저장소는 백엔드 구현과 검증 방법을 검토할 수 있도록 정리한 공개 포트폴리오입니다. 기존 3D 연동에 **부동산 도메인, 사용자별 권한, 검증된 파일 저장, 비동기 작업 복구, DB 이력·백업**을 추가했습니다. 프론트엔드·AI 서버는 별도 팀 저장소에서 관리하며, 개인 사진·모델·운영 비밀값은 공개본에 포함하지 않습니다.
 
@@ -29,15 +29,15 @@
 
 | 기존 문제 | 반영한 설계 | 확인할 코드 |
 | --- | --- | --- |
-| 건물·방·거래 조건이 섞여 확장하기 어려움 | Property·Unit·Space·Listing 분리, 매물별 거래 조건·상태 | [UnitService](src/main/kotlin/com/hanyang/backend/domain/unit/UnitService.kt), [ListingService](src/main/kotlin/com/hanyang/backend/domain/listing/ListingService.kt) |
-| 요청의 작성자 ID나 외부 파일 URL을 신뢰 | JWT 사용자·소유권 검사, 검증된 MediaAsset ID로 연결 | [SecurityConfig](src/main/kotlin/com/hanyang/backend/security/SecurityConfig.kt), [ManagedModelService](src/main/kotlin/com/hanyang/backend/domain/model3d/ManagedModelService.kt) |
-| AI 요청이 DB 커밋 직후 유실되거나 과도하게 전달됨 | 분석·보정/재구성 명령을 Outbox에 저장하고 제한된 Worker가 재시도 | [OutboxDispatchService](src/main/kotlin/com/hanyang/backend/domain/model3d/outbox/OutboxDispatchService.kt) |
-| 지연 콜백이 최신 상태와 결과를 되돌림 | 모델·단계별 전이 검사, 행 잠금과 조건부 갱신 | [Room3DModelService](src/main/kotlin/com/hanyang/backend/domain/model3d/Room3DModelService.kt) |
-| 확장자·파일 크기만으로 업로드를 신뢰 | 실제 이미지·GLB 구조 검증, 불변 최종 키·SHA·S3 버전 기록 | [MediaService](src/main/kotlin/com/hanyang/backend/domain/media/MediaService.kt), [GlbValidation](src/main/kotlin/com/hanyang/backend/domain/media/GlbValidation.kt) |
-| 사진 보정이 이미지 밖 좌표나 다른 사진을 참조 | 서버가 확인한 이미지 크기·사진 귀속·원본 점 식별자 검사 | [ManagedModelService](src/main/kotlin/com/hanyang/backend/domain/model3d/ManagedModelService.kt) |
+| 건물·방·거래 조건이 섞여 확장하기 어려움 | Property·Unit·Space·Listing 분리, 매물별 거래 조건·상태 | [UnitService](src/main/kotlin/com/portfolio/backend/domain/unit/UnitService.kt), [ListingService](src/main/kotlin/com/portfolio/backend/domain/listing/ListingService.kt) |
+| 요청의 작성자 ID나 외부 파일 URL을 신뢰 | JWT 사용자·소유권 검사, 검증된 MediaAsset ID로 연결 | [SecurityConfig](src/main/kotlin/com/portfolio/backend/security/SecurityConfig.kt), [ManagedModelService](src/main/kotlin/com/portfolio/backend/domain/model3d/ManagedModelService.kt) |
+| AI 요청이 DB 커밋 직후 유실되거나 과도하게 전달됨 | 분석·보정/재구성 명령을 Outbox에 저장하고 제한된 Worker가 재시도 | [OutboxDispatchService](src/main/kotlin/com/portfolio/backend/domain/model3d/outbox/OutboxDispatchService.kt) |
+| 지연 콜백이 최신 상태와 결과를 되돌림 | 모델·단계별 전이 검사, 행 잠금과 조건부 갱신 | [Room3DModelService](src/main/kotlin/com/portfolio/backend/domain/model3d/Room3DModelService.kt) |
+| 확장자·파일 크기만으로 업로드를 신뢰 | 실제 이미지·GLB 구조 검증, 불변 최종 키·SHA·S3 버전 기록 | [MediaService](src/main/kotlin/com/portfolio/backend/domain/media/MediaService.kt), [GlbValidation](src/main/kotlin/com/portfolio/backend/domain/media/GlbValidation.kt) |
+| 사진 보정이 이미지 밖 좌표나 다른 사진을 참조 | 서버가 확인한 이미지 크기·사진 귀속·원본 점 식별자 검사 | [ManagedModelService](src/main/kotlin/com/portfolio/backend/domain/model3d/ManagedModelService.kt) |
 | 재시작·스키마 변경 후 데이터 보존 여부가 불명확 | MySQL/Flyway, 영속 media, 별도 DB 복원·전체 행/DDL·파일 해시 검사 | [Migration](src/main/resources/db/migration), [복원 검사](scripts/verify_local_backup.py) |
-| 빈 AI 결과가 보정·파일 업로드 준비로 처리됨 | 유효한 점·간선과 길이가 있는 선분 확인, 잘못된 결과의 상태·파일 완료 차단 | [Room3DModelService](src/main/kotlin/com/hanyang/backend/domain/model3d/Room3DModelService.kt) |
-| 가구가 CDN 파일명·응답·CORS에 종속됨 | 검증한 로컬 6종 카탈로그, 고정 파일·해시·미터 크기, GET/HEAD·ETag·Range | [FurnitureCatalog](src/main/kotlin/com/hanyang/backend/domain/furniture/FurnitureCatalog.kt) |
+| 빈 AI 결과가 보정·파일 업로드 준비로 처리됨 | 유효한 점·간선과 길이가 있는 선분 확인, 잘못된 결과의 상태·파일 완료 차단 | [Room3DModelService](src/main/kotlin/com/portfolio/backend/domain/model3d/Room3DModelService.kt) |
+| 가구가 CDN 파일명·응답·CORS에 종속됨 | 검증한 로컬 6종 카탈로그, 고정 파일·해시·미터 크기, GET/HEAD·ETag·Range | [FurnitureCatalog](src/main/kotlin/com/portfolio/backend/domain/furniture/FurnitureCatalog.kt) |
 
 ## 아키텍처
 

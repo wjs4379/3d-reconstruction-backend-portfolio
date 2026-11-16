@@ -12,7 +12,7 @@ plugins {
 	java
 }
 
-group = "com.hanyang"
+group = "com.portfolio"
 version = "0.0.1-SNAPSHOT"
 description = "BackEnd for GP"
 
@@ -97,12 +97,12 @@ tasks.withType<Test> {
 tasks.register<org.springframework.boot.gradle.tasks.run.BootRun>("estateSmoke") {
     group = "verification"
     classpath = sourceSets["test"].runtimeClasspath
-    mainClass.set("com.hanyang.backend.smoke.EstateSmokeServerKt")
+    mainClass.set("com.portfolio.backend.smoke.EstateSmokeServerKt")
 }
 
 // Real persistent MySQL for local demos; fixture login stays outside the production jar.
 tasks.register<org.springframework.boot.gradle.tasks.run.BootRun>("estateDemo") {
     group = "verification"
     classpath = sourceSets["test"].runtimeClasspath
-    mainClass.set("com.hanyang.backend.smoke.EstateDemoServerKt")
+    mainClass.set("com.portfolio.backend.smoke.EstateDemoServerKt")
 }
