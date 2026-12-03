@@ -6,7 +6,9 @@ import com.portfolio.backend.domain.model3d.CorrectionRequestDto
 import com.portfolio.backend.domain.model3d.VertexDto
 import com.portfolio.backend.domain.model3d.AiServerClient
 import com.portfolio.backend.domain.model3d.ModelStatus
+import com.portfolio.backend.domain.model3d.ModelFailureOrigin
 import com.portfolio.backend.domain.model3d.Room3DModelRepository
+import com.portfolio.backend.domain.model3d.recovery.AiResultPhase
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Test
@@ -177,7 +179,7 @@ class OutboxDispatchServiceTest {
         Mockito.`when`(fixture.outboxRepository.markDeadIfOwned(claimed.id,claimed.lockToken,OutboxStatus.PROCESSING,OutboxStatus.DEAD,"TimeoutException: unavailable",now)).thenReturn(1)
         assertEquals(DispatchFailureOutcome.DEAD,fixture.service.markFailure(claimed,TimeoutException("unavailable")))
         val error=jsonMapper.writeValueAsString(mapOf("code" to "AI_REQUEST_FAILED","operation" to "correction-and-reconstruct","message" to "TimeoutException: unavailable"))
-        Mockito.verify(fixture.modelRepository).markFailedIfCurrentStatus(claimed.aggregateId,ModelStatus.RECONSTRUCTING,ModelStatus.FAILED,error)
+        Mockito.verify(fixture.modelRepository).markFailedIfCurrentStatus(claimed.aggregateId,ModelStatus.RECONSTRUCTING,ModelStatus.FAILED,error,ModelFailureOrigin.DISPATCH,AiResultPhase.RECONSTRUCT)
     }
     private fun fixture(): Fixture {
         val outboxRepository = Mockito.mock(OutboxEventRepository::class.java)

@@ -1,0 +1,46 @@
+{
+  "date": "2026-12-03",
+  "scope": "Public portfolio source with neutral com.portfolio.backend package",
+  "sourceTreeSha256": "65534ccc52f7ca497aaf2d5cc9eb4bc01b980956dc2a49b07c1890c219e95540",
+  "sourceHashMethod": "SHA256 of sorted src-relative-path to SHA256 JSON, compact separators and sort_keys=True",
+  "environment": {
+    "java": "21",
+    "mysql": "8.4.11",
+    "database": "isolated disposable local schema",
+    "gpuUsed": false,
+    "productionDataAccessed": false
+  },
+  "jvm": {
+    "tests": 216,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "command": "check bootJar --rerun-tasks",
+    "suites": 34,
+    "mysqlMigrationTestsIncluded": 8,
+    "scheduledLoopbackHttpRecoveryIncluded": true
+  },
+  "python": {
+    "deploymentTests": 71,
+    "operationalScriptTests": 120,
+    "failures": 0,
+    "errors": 0
+  },
+  "runtimeJar": {
+    "automaticRecoveryWorkerPresent": true,
+    "migrationV6Present": true,
+    "testLoginFixturesAbsent": true
+  },
+  "cleanup": {
+    "isolatedMysqlStopped": true,
+    "testPortClosed": true
+  },
+  "ci": "https://github.com/wjs4379/3d-reconstruction-backend-portfolio/actions/workflows/Backend%20CI.yml",
+  "notVerifiedByThisRun": [
+    "Real Kakao login",
+    "Real GPU inference",
+    "Current production E2E",
+    "Local Docker container build"
+  ],
+  "completedAtUtc": "2026-12-03T07:51:59Z"
+}

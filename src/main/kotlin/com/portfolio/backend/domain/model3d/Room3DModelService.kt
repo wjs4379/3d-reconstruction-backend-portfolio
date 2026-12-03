@@ -3,6 +3,8 @@ package com.portfolio.backend.domain.model3d
 import com.portfolio.backend.domain.model3d.outbox.OutboxEvent
 import com.portfolio.backend.domain.model3d.outbox.OutboxEventRepository
 import com.portfolio.backend.domain.model3d.outbox.OutboxEventType
+import com.portfolio.backend.domain.model3d.recovery.AiResultPhase
+import com.portfolio.backend.domain.model3d.recovery.AiResultRecoveryTracker
 import com.portfolio.backend.domain.room.AiWebhookPhase
 import com.portfolio.backend.domain.room.AiWebhookRequest
 import com.portfolio.backend.domain.room.RenderStatus
@@ -11,6 +13,7 @@ import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
+import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.support.TransactionOperations
 import org.springframework.transaction.support.TransactionSynchronization
 import org.springframework.transaction.support.TransactionSynchronizationManager
@@ -32,7 +35,8 @@ class Room3DModelService(
     @param:Value("\${outbox.enabled:true}")
     private val outboxEnabled: Boolean,
     @param:Value("\${app.webhook-url}")
-    private val webhookUrl: String
+    private val webhookUrl: String,
+    private val recoveryTracker: AiResultRecoveryTracker
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
 
@@ -79,6 +83,7 @@ class Room3DModelService(
                 status = ModelStatus.ANALYZING
             )
         )
+        recoveryTracker.track(model, AiResultPhase.ANALYZE)
 
         /*
          * [백엔드 -> AI 서버 요청 변환]
@@ -149,6 +154,9 @@ class Room3DModelService(
         }
 
         model.status = ModelStatus.RECONSTRUCTING
+        model.failureOrigin = null
+        model.failurePhase = null
+        recoveryTracker.track(model, AiResultPhase.RECONSTRUCT)
 
         if (outboxEnabled) {
             val now = LocalDateTime.now()
@@ -245,12 +253,15 @@ class Room3DModelService(
         val snapshot = if (selectedModelId == null) findLatestModelByRoomId(roomId) else
             room3DModelRepository.findById(selectedModelId).orElseThrow { IllegalArgumentException("해당 모델이 없습니다.") }
         require(snapshot.room.id == roomId) { "해당 공간의 모델이 아닙니다." }
-        if (snapshot.status in setOf(ModelStatus.SUCCESS, ModelStatus.FAILED)) return snapshot.toStatusResponse()
+        if (snapshot.status == ModelStatus.SUCCESS ||
+            (snapshot.status == ModelStatus.FAILED && snapshot.failureOrigin != ModelFailureOrigin.DISPATCH)) return snapshot.toStatusResponse()
         val modelId = requireNotNull(snapshot.id) {
             "상태를 갱신할 3D 모델의 modelId가 존재하지 않습니다."
         }
+        val expectedPhase = lookupPhase(snapshot)
+        recoveryTracker.resume(snapshot)
         val aiResponse = aiServerClient.getRoom(snapshot.aiRoomId)
-        validateViewerUp(aiResponse.viewerUp)
+        require(aiResponse.id == snapshot.aiRoomId) { "AI 결과의 작업 ID가 요청한 작업과 다릅니다." }
 
         return transactionOperations.execute {
             val model = room3DModelRepository.findByIdAndRoomId(modelId, roomId)
@@ -259,59 +270,67 @@ class Room3DModelService(
                         "해당 방의 3D 모델이 존재하지 않습니다. roomId=$roomId, modelId=$modelId"
                     )
             }
-            val currentStatus = model.status
-            val initialResultReady = hasCoordinatePayload(
-                vertices = aiResponse.aiVertices,
-                edges = aiResponse.aiEdges
-            )
-            val finalResultReady = hasCoordinatePayload(
-                vertices = aiResponse.finalVertices,
-                edges = aiResponse.finalEdges
-            )
-
-            model.status = mapAiStatusToModelStatus(
-                aiStatus = aiResponse.status,
-                current = currentStatus,
-                initialResultReady = initialResultReady,
-                finalResultReady = finalResultReady
-            )
-
-            if (
-                initialResultReady &&
-                model.status == ModelStatus.WAITING_FOR_CORRECTION &&
-                (
-                    currentStatus == ModelStatus.ANALYZING ||
-                        !hasValidInitialRoomData(model.roomData)
-                    )
-            ) {
-                model.roomData = jsonMapper.writeValueAsString(
-                    mapOf(
-                        "aiVertices" to aiResponse.aiVertices,
-                        "aiEdges" to aiResponse.aiEdges,
-                        "viewerUp" to aiResponse.viewerUp
-                    )
-                )
-            }
-
-            if (
-                finalResultReady &&
-                model.status == ModelStatus.WAITING_FOR_MODEL_UPLOAD &&
-                (
-                    currentStatus == ModelStatus.RECONSTRUCTING ||
-                        !hasValidFinalRoomData(model.roomData)
-                    )
-            ) {
-                model.roomData = jsonMapper.writeValueAsString(
-                    mapOf(
-                        "finalVertices" to aiResponse.finalVertices,
-                        "finalEdges" to aiResponse.finalEdges,
-                        "viewerUp" to aiResponse.viewerUp
-                    )
-                )
-            }
-
-            model.toStatusResponse()
+            if (lookupPhase(model) != expectedPhase) model.toStatusResponse()
+            else applyRefreshedAiResult(model, aiResponse)
         } ?: throw IllegalStateException("AI 상태를 DB에 반영하지 못했습니다.")
+    }
+
+    private fun lookupPhase(model: Room3DModel): AiResultPhase? = when (model.status) {
+        ModelStatus.ANALYZING, ModelStatus.WAITING_FOR_CORRECTION -> AiResultPhase.ANALYZE
+        ModelStatus.RECONSTRUCTING, ModelStatus.WAITING_FOR_MODEL_UPLOAD -> AiResultPhase.RECONSTRUCT
+        ModelStatus.FAILED -> model.failurePhase.takeIf { model.failureOrigin == ModelFailureOrigin.DISPATCH }
+        ModelStatus.SUCCESS -> null
+    }
+
+    /** Called under the recovery lease/model locks, or the manual refresh transaction. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    fun applyRefreshedAiResult(model: Room3DModel, aiResponse: AiRoomResponseDto): ModelStatusResponse {
+        require(aiResponse.id == model.aiRoomId) { "AI 결과의 작업 ID가 요청한 작업과 다릅니다." }
+        validateViewerUp(aiResponse.viewerUp)
+        if (model.status == ModelStatus.SUCCESS || model.sourceType == ModelSourceType.MANUAL_UPLOAD) return model.toStatusResponse()
+        val recoveringDispatchFailure = model.status == ModelStatus.FAILED && model.failureOrigin == ModelFailureOrigin.DISPATCH
+        if (model.status == ModelStatus.FAILED && !recoveringDispatchFailure) return model.toStatusResponse()
+        val currentStatus = if (recoveringDispatchFailure) model.failurePhase?.expectedStatus()
+            ?: return model.toStatusResponse() else model.status
+        val initialReady = hasCoordinatePayload(aiResponse.aiVertices, aiResponse.aiEdges)
+        val finalReady = hasCoordinatePayload(aiResponse.finalVertices, aiResponse.finalEdges)
+        val next = mapAiStatusToModelStatus(aiResponse.status, currentStatus, initialReady, finalReady)
+        // A possibly accepted command is recovered only from an actual result or explicit AI failure.
+        if (recoveringDispatchFailure && next == currentStatus) return model.toStatusResponse()
+        model.status = next
+        if (next == ModelStatus.FAILED) {
+            model.failureOrigin = ModelFailureOrigin.AI
+            model.failurePhase = if (currentStatus == ModelStatus.ANALYZING) AiResultPhase.ANALYZE else AiResultPhase.RECONSTRUCT
+        } else {
+            model.failureOrigin = null; model.failurePhase = null
+        }
+        if (initialReady && next == ModelStatus.WAITING_FOR_CORRECTION &&
+            (currentStatus == ModelStatus.ANALYZING || !hasValidInitialRoomData(model.roomData))) {
+            model.roomData = jsonMapper.writeValueAsString(mapOf(
+                "aiVertices" to aiResponse.aiVertices, "aiEdges" to aiResponse.aiEdges, "viewerUp" to aiResponse.viewerUp))
+        }
+        if (finalReady && next == ModelStatus.WAITING_FOR_MODEL_UPLOAD &&
+            (currentStatus == ModelStatus.RECONSTRUCTING || !hasValidFinalRoomData(model.roomData))) {
+            model.roomData = jsonMapper.writeValueAsString(mapOf(
+                "finalVertices" to aiResponse.finalVertices, "finalEdges" to aiResponse.finalEdges, "viewerUp" to aiResponse.viewerUp))
+        }
+        return model.toStatusResponse()
+    }
+
+    /** Processing and a failed lookup are different. A success string without valid geometry is not completion. */
+    fun validateRecoveryResult(aiRoomId: String, phase: AiResultPhase, result: AiRoomResponseDto) {
+        require(result.id == aiRoomId) { "AI 결과의 작업 ID가 요청한 작업과 다릅니다." }
+        validateViewerUp(result.viewerUp)
+        val status = result.status?.trim()?.lowercase()
+        require(status in setOf("analyzing", "processing", "pending_correction", "waiting_for_correction", "corrected", "reconstructing", "success", "completed", "failed", "error")) {
+            "AI 결과의 상태가 올바르지 않습니다."
+        }
+        if (phase == AiResultPhase.ANALYZE && status in setOf("success", "completed", "pending_correction", "waiting_for_correction")) {
+            require(hasCoordinatePayload(result.aiVertices, result.aiEdges)) { "AI 분석 완료 결과에 유효한 좌표가 없습니다." }
+        }
+        if (phase == AiResultPhase.RECONSTRUCT && status in setOf("success", "completed")) {
+            require(hasCoordinatePayload(result.finalVertices, result.finalEdges)) { "AI 재구성 완료 결과에 유효한 최종 좌표가 없습니다." }
+        }
     }
 
     /*
@@ -467,6 +486,10 @@ class Room3DModelService(
             initialResultReady = initialResultReady,
             finalResultReady = finalResultReady
         )
+        if (model.status == ModelStatus.FAILED && currentStatus != ModelStatus.FAILED) {
+            model.failureOrigin = ModelFailureOrigin.AI
+            model.failurePhase = if (currentStatus == ModelStatus.ANALYZING) AiResultPhase.ANALYZE else AiResultPhase.RECONSTRUCT
+        }
 
         val roomDataUpdated =
             payloadApplicable &&

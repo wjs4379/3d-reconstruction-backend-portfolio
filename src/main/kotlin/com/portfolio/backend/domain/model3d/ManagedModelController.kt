@@ -8,6 +8,7 @@ import jakarta.validation.constraints.NotEmpty
 import jakarta.validation.constraints.Size
 import org.springframework.web.bind.annotation.*
 import java.time.LocalDateTime
+import com.portfolio.backend.domain.model3d.recovery.AiResultRecoveryView
 
 data class ManagedAnalyzeRequest(
     @param:JsonProperty(required = true) @param:JsonSetter(nulls = Nulls.FAIL)
@@ -17,7 +18,8 @@ data class ManagedModelView(
     val modelId: Long, val spaceId: Long, val unitId: Long, val status: ModelStatus,
     val sourceType: ModelSourceType, val sourceImageAssetIds: List<Long>, val assetId: Long?,
     val modelUrl: String?, val roomData: Any?, val createdAt: LocalDateTime,
-    val legacyImportRequired: Boolean
+    val legacyImportRequired: Boolean,
+    val resultRecovery: AiResultRecoveryView? = null
 )
 
 @RestController

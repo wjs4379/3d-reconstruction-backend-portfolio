@@ -10,6 +10,7 @@
 | Unit | 소유·관리하는 호실, 면적·입주 정보·위치 공개 범위 | 소유권과 원본 공간의 기준 |
 | Room / API의 space | 거실·침실 등 호실 안의 공간 | 공간별 사진과 3D 작업을 독립 관리 |
 | Room3DModel | 특정 공간의 분석·보정·재구성 작업 | 최신 작업에 덮어쓰지 않고 modelId로 결과 고정 |
+| AiResultRecovery | 모델·단계별 AI 결과 조회 진행 기록 | 명령 전달과 결과 회수의 성공·실패를 별도 관리 |
 | MediaAsset / UploadSession | 업로드 접수와 검증된 사진/모델 | 업로드 중인 파일과 공개 가능한 불변 자산 구분 |
 | Listing | 매매·전세·월세 조건, 게시 상태, 선택한 사진/완료 모델 | 원본 공간과 광고 게시의 생명주기 분리 |
 | VerifiedLocation | 서버가 확인한 주소·좌표 | 클라이언트 임의 좌표를 신뢰하지 않음 |
@@ -19,6 +20,7 @@ erDiagram
     PROPERTY ||--o{ UNIT : contains
     UNIT ||--o{ ROOM : contains
     ROOM ||--o{ ROOM_3D_MODEL : has_jobs
+    ROOM_3D_MODEL ||--o{ AI_RESULT_RECOVERY : tracks_phases
     UNIT ||--o{ LISTING : has_offers
     UNIT ||--o{ MEDIA_ASSET : owns
     ROOM_3D_MODEL ||--o| MEDIA_ASSET : completed_model
@@ -36,10 +38,11 @@ flowchart LR
     subgraph BE[Spring Boot Backend]
         API[JWT·소유권·V2 API]
         MEDIA[업로드 세션·내용 검증]
-        WORKER[Outbox Worker]
+        WORKER[Outbox Worker: 명령 전달]
+        RECOVERY[AI Result Recovery Worker: 결과 회수]
         CALLBACK[내부 원본 GET·phase callback]
     end
-    DB[(MySQL·Flyway)]
+    DB[(MySQL: 도메인·모델·Outbox·결과 회수)]
     STORAGE[(local volume 또는 private S3)]
     AI[별도 AI: 방 분석·재구성]
     FE --> API
@@ -48,6 +51,8 @@ flowchart LR
     MEDIA --> STORAGE
     WORKER -->|lease·lock token| DB
     WORKER -->|불변 payload·멱등성 키| AI
+    RECOVERY -->|단계별 task·lease·조건부 반영| DB
+    RECOVERY -->|동일 aiRoomId 결과 GET| AI
     AI -->|사진 읽기·결과 통지| CALLBACK
     CALLBACK --> DB
     CALLBACK --> STORAGE
@@ -60,6 +65,8 @@ AI는 사진별 보정점과 최종 점·선·viewerUp을 반환한다. AI 최�
 
 ## 비동기 신뢰성
 
+### 명령 전달: Outbox
+
 분석과 보정/재구성 모두 모델 상태 변경과 불변 Outbox payload를 같은 트랜잭션에 커밋한다. Worker는 짧은 선점 트랜잭션 뒤 외부 HTTP 요청을 보낸다.
 
 - 논리 작업의 Idempotency-Key는 재전송에도 동일하다.
@@ -68,12 +75,33 @@ AI는 사진별 보정점과 최종 점·선·viewerUp을 반환한다. AI 최�
 - 보정 성공 뒤 재구성 순서를 보장한다. 외부 접수 후 SENT 반영만 실패한 경우 같은 키로 복구한다.
 - callback의 phase·현재 상태·좌표 구조를 대조해 지연된 과거 응답의 결과 덮어쓰기를 막는다.
 
+`SENT`는 AI 서버가 요청을 접수했다는 기록이다. 분석·재구성이 끝났거나 GLB까지 저장됐다는 뜻이 아니다.
+
 at-least-once 전달이며 실제 중복 실행 방지는 AI 수신측의 영속 멱등성 처리까지 맞춰야 한다. 동시성 제한은 단일 백엔드 인스턴스 기준이다. exactly-once나 전역 분산 제한을 주장하지 않는다.
+
+### 완료 결과 회수: 별도 Scheduled Worker
+
+2026-12-03 후속 개선으로 callback 유실을 프론트 재시도 없이 보완한다. `AiResultRecoveryTracker`는 모델 상태·Outbox 저장 트랜잭션에 참여해 `(modelId, phase)`당 하나의 조회 작업을 등록한다. 기존 미완료 작업도 찾아 등록하며, 원자적 등록은 이미 쌓인 실패 횟수·lease·관찰 기한을 초기화하지 않는다.
+
+`AiResultRecoveryWorker`는 Outbox와 다른 스케줄러에서 동작한다. `AiResultRecoveryService`가 짧은 트랜잭션으로 작업을 선점하고, Worker가 트랜잭션 밖에서 AI의 `GET /api/v1/rooms/{aiRoomId}`를 호출한다. 다시 짧은 트랜잭션에서 lease 만료·lock token·모델 ID·`ANALYZE/RECONSTRUCT` 단계·좌표를 확인한 뒤 모델과 조회 작업을 반영한다. 중단된 선점은 lease 만료 후 재선점한다.
+
+| 경로 | 책임 |
+|---|---|
+| 사용자 API의 일반 GET | DB에 저장된 모델·결과 회수 상태 반환. AI HTTP 호출이나 재시도 초기화 없음 |
+| 사용자 API의 POST refresh | 소유권을 확인한 명시적 AI 재조회. 대상 단계가 여전히 미완료라면 EXHAUSTED 조회 작업도 재개 |
+| 자동 결과 회수 Worker | 브라우저 요청 없이 DB 작업을 찾아 AI 결과 조회·검증·반영 |
+| AI callback | AI가 결과를 능동 통지. 현재 단계·상태 검증 후 반영 |
+
+정상 처리 중 응답은 조회 실패로 누적하지 않는다. 일시적인 조회 실패는 backoff로 재시도하고 연속 실패 한도·전체 관찰 기한을 적용한다. 401/403 등 재시도로 해결되지 않는 응답은 자동 조회를 중단한다. 조회 작업의 `EXHAUSTED`는 **결과 확인을 중단했다는 상태**이며 GPU 계산 실패를 뜻하지 않는다. 모델을 임의로 `FAILED`로 바꾸지 않고 늦은 정상 callback도 받아들인다. 실제 AI 실패와 원인 불명의 기존 `FAILED` 모델은 자동으로 되살리지 않으며, 전달 실패로 기록된 모델만 결과를 확인해 복구할 수 있다.
+
+기본값은 초기 유예 60초, 정상 조회 간격 30초, lease 60초, 전체 관찰 기한 1시간, 연속 조회 실패 5회, 오류 backoff 5초~5분이다. `AI_RESULT_RECOVERY_ENABLED`는 기본적으로 `AI_PIPELINE_ENABLED`를 따르고, `AI_RESULT_RECOVERY_WORKER_ENABLED=false`로 스케줄 실행만 중단할 수 있다. 실제 값은 [application.yaml](../src/main/resources/application.yaml)과 [설정 클래스](../src/main/kotlin/com/portfolio/backend/domain/model3d/recovery/AiResultRecoveryProperties.kt)를 기준으로 한다. 공개 기본 실행은 AI 파이프라인이 비활성이라 실제 AI를 호출하지 않는다.
+
+이 장치는 AI에 이미 보존된 결과를 회수한다. AI가 결과를 영속 보관하는지, 동일 ID 조회가 가능한지, GPU 연산 자체를 재시작할 수 있는지는 별도 AI 서비스 계약이다.
 
 ## 권한·파일·데이터 보존
 
 JWT principal로 호실·공간·작업·파일 소유권을 검사한다. 업로드는 staging과 검증된 자산을 분리하고 동일 완료 요청은 기존 자산을 반환한다. 공개 매물에서 선택된 자산만 공개 경로로 제공한다. 사용자 사진/GLB는 공개 가구 카탈로그와 분리한다.
 
-AI 내부키는 브라우저에 전달하지 않는다. 원본 GET·callback은 내부 인증과 허용 origin을 사용하고 공개 프록시에서 내부 경로를 차단한다. DB는 Flyway V1~V5와 ddl-auto=validate, 자동 baseline 비활성으로 관리한다.
+AI 내부키는 브라우저에 전달하지 않는다. 원본 GET·callback은 내부 인증과 허용 origin을 사용하고 공개 프록시에서 내부 경로를 차단한다. DB는 Flyway V1~V6와 ddl-auto=validate, 자동 baseline 비활성으로 관리한다. V6는 결과 회수 테이블과 모델 실패 원인·단계를 추가하며 기존 모델·자산 ID를 보존한다. 기존 FAILED의 원인을 추측해 채우지 않는다.
 
 기본 [compose.yaml](../compose.yaml)은 공개 저장소만으로 빌드하는 backend/MySQL 구성이다. 웹 포함 compose.prod/compose.aws 예제는 별도 프론트 소스가 필요하다. local_demo.py도 호스트 도구와 형제 AI/FrontEnd 저장소를 전제로 한 팀 시연 보조 도구이며 기본 실행 경로가 아니다. fixture 인증은 테스트 클래스에만 있고 production JAR에 포함하지 않는다.

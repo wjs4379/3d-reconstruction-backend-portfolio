@@ -8,6 +8,7 @@ import com.portfolio.backend.domain.media.MediaAsset
 import com.portfolio.backend.domain.media.UploadSession
 import com.portfolio.backend.domain.model3d.Room3DModel
 import com.portfolio.backend.domain.model3d.outbox.OutboxEvent
+import com.portfolio.backend.domain.model3d.recovery.AiResultRecovery
 import com.portfolio.backend.domain.property.Property
 import com.portfolio.backend.domain.room.Room
 import com.portfolio.backend.domain.unit.Unit
@@ -83,13 +84,13 @@ class MySqlMigrationIntegrationTest {
         flyway().cleanDisabled(false).load().clean()
     }
 
-    @Test fun `빈 MySQL에 V1 V2 V3 V4 V5가 적용되고 모든 엔티티를 validate할 수 있다`() {
+    @Test fun `빈 MySQL에 V1부터 V6까지 적용되고 모든 엔티티를 validate할 수 있다`() {
         val flyway = flyway().load()
-        assertEquals(5, flyway.migrate().migrationsExecuted)
-        assertEquals("5", flyway.info().current().version.version)
+        assertEquals(6, flyway.migrate().migrationsExecuted)
+        assertEquals("6", flyway.info().current().version.version)
         validateHibernateSchema()
         connect().use { connection ->
-            assertEquals(15L, scalar(connection, "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name <> 'flyway_schema_history'"))
+            assertEquals(16L, scalar(connection, "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name <> 'flyway_schema_history'"))
         }
     }
 
@@ -102,7 +103,7 @@ class MySqlMigrationIntegrationTest {
         assertThrows(FlywayException::class.java) { flyway.migrate() }
         connect().use { assertEquals(0L, tableCount(it, "units")) }
         flyway.baseline()
-        assertEquals(4, flyway.migrate().migrationsExecuted)
+        assertEquals(5, flyway.migrate().migrationsExecuted)
         validateHibernateSchema()
         connect().use { connection ->
             assertEquals(2L, scalar(connection, "SELECT COUNT(*) FROM users"))
@@ -122,7 +123,7 @@ class MySqlMigrationIntegrationTest {
         }
     }
 
-    @Test fun `V2의 명시 모델 선택과 문의 버전은 V3 V4 V5 확장에도 보존된다`() {
+    @Test fun `V2의 명시 모델 선택과 문의 버전은 V6까지 확장해도 보존된다`() {
         flyway().target("2").load().migrate()
         connect().use { connection ->
             legacyFixture(connection)
@@ -133,7 +134,7 @@ class MySqlMigrationIntegrationTest {
             execute(connection, "INSERT INTO listings(listing_id,unit_id,deal_type,status,title,deposit,monthly_rent,model_asset_id,selected_model_id,selected_space_id,version,created_at,updated_at) VALUES(201,101,'MONTHLY_RENT','DRAFT','기존 초안',10000000,500000,301,71,61,7,NOW(6),NOW(6))")
             execute(connection, "INSERT INTO inquiries(inquiry_id,listing_id,unit_id,author_user_id,listing_version,title_snapshot,deal_type_snapshot,deposit_snapshot,rent_snapshot,message,status,created_at) VALUES(401,201,101,43,6,'문의 당시 제목','MONTHLY_RENT',9000000,450000,'기존 문의','OPEN',NOW(6))")
         }
-        assertEquals(3, flyway().load().migrate().migrationsExecuted)
+        assertEquals(4, flyway().load().migrate().migrationsExecuted)
         validateHibernateSchema()
         connect().use { connection ->
             assertEquals(7L, scalar(connection, "SELECT version FROM listings WHERE listing_id=201"))
@@ -183,7 +184,7 @@ class MySqlMigrationIntegrationTest {
             execute(c,"INSERT INTO units(unit_id,property_id,creator_user_id,name,region_code,floor,created_at) VALUES(101,51,42,'301호','SEOUL',3,NOW(6))")
             execute(c,"INSERT INTO listings(listing_id,unit_id,deal_type,status,title,deposit,monthly_rent,version,created_at,updated_at) VALUES(201,101,'MONTHLY_RENT','DRAFT','기존 초안',10000000,500000,7,NOW(6),NOW(6))")
         }
-        assertEquals(2,flyway().load().migrate().migrationsExecuted)
+        assertEquals(3,flyway().load().migrate().migrationsExecuted)
         validateHibernateSchema()
         connect().use { c ->
             assertEquals(1L,scalar(c,"SELECT COUNT(*) FROM units WHERE unit_id=101 AND has_parking IS NULL AND room_count IS NULL AND building_type IS NULL"))
@@ -200,7 +201,7 @@ class MySqlMigrationIntegrationTest {
         }
     }
 
-    @Test fun `V4 to V5 leaves prior image and model assets unchanged and enforces verified dimension pairs`() {
+    @Test fun `V4 to latest leaves prior image and model assets unchanged and enforces verified dimension pairs`() {
         flyway().target("4").load().migrate()
         connect().use { c ->
             legacyFixture(c)
@@ -208,7 +209,7 @@ class MySqlMigrationIntegrationTest {
             execute(c,"INSERT INTO media_assets(asset_id,unit_id,owner_user_id,kind,status,object_key,object_version,size_bytes,content_type,checksum,created_at) VALUES(301,101,42,'IMAGE','VERIFIED','original-photo.png','preserved-version',100,'image/png','preserved-checksum',NOW(6))")
             execute(c,"INSERT INTO media_assets(asset_id,unit_id,owner_user_id,kind,status,object_key,size_bytes,content_type,source_model_id,created_at) VALUES(302,101,42,'MODEL','VERIFIED','original-model.glb',100,'model/gltf-binary',71,NOW(6))")
         }
-        assertEquals(1,flyway().load().migrate().migrationsExecuted)
+        assertEquals(2,flyway().load().migrate().migrationsExecuted)
         validateHibernateSchema()
         connect().use { c ->
             assertEquals(1L,scalar(c,"SELECT COUNT(*) FROM media_assets WHERE asset_id=301 AND object_key='original-photo.png' AND object_version='preserved-version' AND checksum='preserved-checksum' AND pixel_width IS NULL AND pixel_height IS NULL"))
@@ -219,6 +220,38 @@ class MySqlMigrationIntegrationTest {
             assertThrows(SQLException::class.java) { execute(c,"UPDATE media_assets SET pixel_width=64,pixel_height=32 WHERE asset_id=302") }
             execute(c,"UPDATE media_assets SET pixel_width=64,pixel_height=32 WHERE asset_id=301")
             assertEquals(1L,scalar(c,"SELECT COUNT(*) FROM media_assets WHERE asset_id=301 AND pixel_width=64 AND pixel_height=32 AND object_version='preserved-version'"))
+        }
+    }
+
+    @Test fun `V5 to V6 preserves models and outbox without guessing old failure origins and constrains recovery rows`() {
+        flyway().target("5").load().migrate()
+        connect().use { c ->
+            legacyFixture(c)
+            execute(c, "INSERT INTO room_3d_models(model_id,room_id,ai_room_id,status,room_data,uploaded_at) VALUES(72,61,'legacy-failed-stable','FAILED','{\"aiVertices\":[{\"id\":\"old-point\"}]}',NOW(6))")
+        }
+        assertEquals(1, flyway().load().migrate().migrationsExecuted)
+        validateHibernateSchema()
+        connect().use { c ->
+            assertEquals(1L, scalar(c, "SELECT COUNT(*) FROM room_3d_models WHERE model_id=71 AND ai_room_id='legacy-ai-stable' AND status='SUCCESS' AND model_url='https://archive.example/model.glb' AND room_data='{\"preserved\":true}' AND failure_origin IS NULL AND failure_phase IS NULL"))
+            assertEquals(1L, scalar(c, "SELECT COUNT(*) FROM room_3d_models WHERE model_id=72 AND ai_room_id='legacy-failed-stable' AND status='FAILED' AND room_data='{\"aiVertices\":[{\"id\":\"old-point\"}]}' AND failure_origin IS NULL AND failure_phase IS NULL"))
+            assertEquals(1L, scalar(c, "SELECT COUNT(*) FROM outbox_events WHERE id=91 AND idempotency_key='legacy-idempotency' AND status='PENDING' AND payload='{\"roomId\":61}'"))
+            assertEquals(0L, scalar(c, "SELECT COUNT(*) FROM ai_result_recovery"))
+
+            val prefix = "INSERT INTO ai_result_recovery(model_id,phase,status,check_count,consecutive_failures,next_check_at,deadline_at,created_at,updated_at) VALUES"
+            execute(c, "$prefix(72,'ANALYZE','WAITING',0,0,NOW(6),DATE_ADD(NOW(6),INTERVAL 1 HOUR),NOW(6),NOW(6))")
+            assertThrows(SQLException::class.java) { execute(c, "$prefix(72,'ANALYZE','WAITING',0,0,NOW(6),NOW(6),NOW(6),NOW(6))") }
+            execute(c, "$prefix(72,'RECONSTRUCT','WAITING',0,0,NOW(6),NOW(6),NOW(6),NOW(6))")
+            assertEquals(2L, scalar(c, "SELECT COUNT(*) FROM ai_result_recovery WHERE model_id=72"))
+            execute(c, "UPDATE ai_result_recovery SET status='EXHAUSTED',check_count=3,consecutive_failures=3 WHERE model_id=72 AND phase='ANALYZE'")
+            execute(c, "$prefix(72,'ANALYZE','WAITING',0,0,NOW(6),NOW(6),NOW(6),NOW(6)) ON DUPLICATE KEY UPDATE model_id=model_id")
+            assertEquals(1L, scalar(c, "SELECT COUNT(*) FROM ai_result_recovery WHERE model_id=72 AND phase='ANALYZE' AND status='EXHAUSTED' AND check_count=3 AND consecutive_failures=3"))
+            assertThrows(SQLException::class.java) { execute(c, "$prefix(999,'ANALYZE','WAITING',0,0,NOW(6),NOW(6),NOW(6),NOW(6))") }
+            assertThrows(SQLException::class.java) { execute(c, "UPDATE ai_result_recovery SET phase='UNKNOWN' WHERE model_id=72 AND phase='ANALYZE'") }
+            assertThrows(SQLException::class.java) { execute(c, "UPDATE ai_result_recovery SET status='UNKNOWN' WHERE model_id=72 AND phase='ANALYZE'") }
+            assertThrows(SQLException::class.java) { execute(c, "UPDATE ai_result_recovery SET consecutive_failures=-1 WHERE model_id=72 AND phase='ANALYZE'") }
+            execute(c, "UPDATE room_3d_models SET failure_origin='DISPATCH',failure_phase='RECONSTRUCT' WHERE model_id=72")
+            assertThrows(SQLException::class.java) { execute(c, "UPDATE room_3d_models SET failure_origin='UNKNOWN' WHERE model_id=72") }
+            assertThrows(SQLException::class.java) { execute(c, "UPDATE room_3d_models SET failure_phase='UNKNOWN' WHERE model_id=72") }
         }
     }
 
@@ -245,7 +278,7 @@ class MySqlMigrationIntegrationTest {
         try {
             val metadata = MetadataSources(registry)
             listOf(User::class.java, Property::class.java, Room::class.java, RoomUsage::class.java,
-                Room3DModel::class.java, OutboxEvent::class.java, Unit::class.java, MediaAsset::class.java,
+                Room3DModel::class.java, OutboxEvent::class.java, AiResultRecovery::class.java, Unit::class.java, MediaAsset::class.java,
                 UploadSession::class.java, Listing::class.java, Inquiry::class.java, VerifiedLocation::class.java, ListingFavorite::class.java).forEach { metadata.addAnnotatedClass(it) }
             metadata.buildMetadata().buildSessionFactory().use { assertTrue(it.isOpen) }
         } finally {

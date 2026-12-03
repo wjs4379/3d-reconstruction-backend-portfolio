@@ -4,6 +4,8 @@ import com.portfolio.backend.domain.model3d.AiAnalyzeRequestDto
 import com.portfolio.backend.domain.model3d.AiCorrectionReconstructRequestDto
 import com.portfolio.backend.domain.model3d.AiServerClient
 import com.portfolio.backend.domain.model3d.ModelStatus
+import com.portfolio.backend.domain.model3d.ModelFailureOrigin
+import com.portfolio.backend.domain.model3d.recovery.AiResultPhase
 import com.portfolio.backend.domain.model3d.Room3DModelRepository
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
@@ -183,7 +185,9 @@ class OutboxDispatchService(
             aiRoomId = claimed.aggregateId,
             expectedStatus = expectedStatus,
             failedStatus = ModelStatus.FAILED,
-            errorRoomData = errorRoomData
+            errorRoomData = errorRoomData,
+            failureOrigin = ModelFailureOrigin.DISPATCH,
+            failurePhase = if (claimed.eventType == OutboxEventType.AI_ANALYZE) AiResultPhase.ANALYZE else AiResultPhase.RECONSTRUCT
         )
         log.error(
             "Outbox AI request permanently failed. eventId={}, aiRoomId={}, attempts={}, retryable={}",

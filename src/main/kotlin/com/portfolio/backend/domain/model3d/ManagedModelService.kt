@@ -5,6 +5,7 @@ import com.portfolio.backend.domain.media.*
 import com.portfolio.backend.domain.room.Room
 import com.portfolio.backend.domain.room.RoomRepository
 import com.portfolio.backend.domain.unit.UnitService
+import com.portfolio.backend.domain.model3d.recovery.AiResultRecoveryTracker
 import com.portfolio.backend.security.CurrentUser
 import org.springframework.core.env.Environment
 import org.springframework.http.HttpStatus
@@ -22,7 +23,8 @@ class ManagedModelService(
     private val units: UnitService, private val rooms: RoomRepository,
     private val models: Room3DModelRepository, private val assets: MediaAssetRepository,
     private val pipeline: Room3DModelService, private val currentUser: CurrentUser,
-    private val json: JsonMapper, private val env: Environment
+    private val json: JsonMapper, private val env: Environment,
+    private val recoveryTracker: AiResultRecoveryTracker
 ) {
     @Transactional(readOnly = true)
     fun list(spaceId: Long): List<ManagedModelView> {
@@ -228,7 +230,8 @@ class ManagedModelService(
         return ManagedModelView(requireNotNull(model.id), requireNotNull(model.room.id), unitId, model.status, model.sourceType,
             decodeIds(model.sourceImageAssetIds), asset?.id, asset?.let { "/api/v2/media/assets/${it.id}/content" },
             model.roomData?.let { json.readValue(it, Any::class.java) }, model.uploadedAt,
-            model.status == ModelStatus.SUCCESS && asset == null && model.sourceType == ModelSourceType.LEGACY_AI)
+            model.status == ModelStatus.SUCCESS && asset == null && model.sourceType == ModelSourceType.LEGACY_AI,
+            recoveryTracker.view(model))
     }
     private fun requirePipeline(requireAnalyzeDispatcher: Boolean = false) {
         if (!env.getProperty("app.ai.pipeline-enabled", Boolean::class.java, false) || env.getProperty("app.ai.service-key", "").toByteArray().size < 32) {

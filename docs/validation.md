@@ -1,6 +1,24 @@
 # 검증 범위와 현재 남은 연결
 
-기준일: **2026-10-24**. 코드·도구 검사와 과거 팀 환경의 실행 기록을 분리한다. 과거 성공 기록이 오늘의 서버 가동이나 전체 앱의 완성을 의미하지 않는다.
+기준일: **2026-12-03**. 코드·도구 검사와 과거 팀 환경의 실행 기록을 분리한다. 과거 성공 기록이 오늘의 서버 가동이나 전체 앱의 완성을 의미하지 않는다.
+
+## 2026-12-03 공개 사본: 자동 결과 회수 검증
+
+팀 백엔드에 반영한 결과 회수 구현을 공개본의 `com.portfolio.backend` 패키지로 옮긴 뒤, **공개 사본에서 전체 검사를 다시 실행한 결과**다. 비민감 실행 요약은 [2026-12-03 검증 근거](evidence/2026-12-03-validation.json)에 보존한다. 공개 사본의 현재 결과는 [Backend CI](https://github.com/wjs4379/3d-reconstruction-backend-portfolio/actions/workflows/Backend%20CI.yml)와 해당 실행 보고서를 함께 확인한다.
+
+| 실행 | 결과 | 의미 |
+|---|---:|---|
+| Java 21 `check bootJar --rerun-tasks` | JUnit **216개**, 실패·오류·skip **0** | 일반 회귀와 아래 MySQL 이행 8개를 포함 |
+| 격리된 native MySQL **8.4.11** 이행 | **8개** 통과, skip **0** | V1~V6·기존 ID/데이터·제약조건·JPA validate. 216개에 이미 포함 |
+| Python 배포 설정 회귀 | **71개** 통과 | env·Compose·프록시·백업 설정 계약 |
+| Python 실행·운영 도구 회귀 | **120개** 통과 | AI 연결·파일·백업·프로세스 보호, loopback HTTP 포함 |
+| 실제 스케줄 기반 결과 회수 | 통과 | `@Scheduled` → loopback AI HTTP GET → 모델 DB 반영. 216개에 포함 |
+
+결과 회수 통합 시험은 callback 없는 분석·재구성, 프론트 미호출 상태의 회수, lease 재선점과 stale token 차단, 단계·AI ID·좌표 검증, 정상 처리 중 응답과 조회 실패의 구분, backoff·한도·기한, 401/403, 늦은 callback을 확인한다. 수동 refresh의 작업 식별·기존 결과 보존도 회귀로 검사한다.
+
+실제 스케줄 검사는 Worker 함수를 직접 부르는 검사에 더해 스케줄러와 HTTP 경로까지 실행한 증거다. HTTP 상대는 제어한 로컬 모의 AI이며 **실제 GPU 추론이 아니다**. 기존 사용자 DB에 연결하지 않았고 운영 배포도 수행하지 않았다. 위 120개·71개는 공개 사본에서 이번에 재실행한 결과다. 10월의 브라우저·과거 통합 검사는 별도 기록으로 유지한다. 로컬에는 Docker와 Node 실행 파일이 없어 컨테이너·브라우저 모듈 검사는 원격 CI에서 확인한다.
+
+관련 소스: [결과 회수 통합 검사](../src/test/kotlin/com/portfolio/backend/domain/model3d/recovery/AiResultRecoveryIntegrationTest.kt), [Scheduled·HTTP 검사](../src/test/kotlin/com/portfolio/backend/domain/model3d/recovery/AiResultRecoveryScheduledHttpTest.kt), [MySQL 이행 검사](../src/test/kotlin/com/portfolio/backend/migration/MySqlMigrationIntegrationTest.kt).
 
 ## 2026-10-24 로컬 연동 코드 검증
 
@@ -20,8 +38,8 @@ Java 21에서 `check bootJar --rerun-tasks` 성공. 최초 실행에서 Docker �
 
 | 검사 | 확인하는 범위 | 확인하지 않는 범위 |
 |---|---|---|
-| Kotlin/JUnit | 도메인·권한·상태·미디어·Outbox의 정상/거부/경쟁 조건 | 실제 Kakao 계정·GPU 품질 |
-| MySQL migration | V1~V5 이행, 기존 ID 보존, 제약조건·JPA validate | RDS 장애 조치·운영 부하 |
+| Kotlin/JUnit | 도메인·권한·상태·미디어·Outbox·결과 회수의 정상/거부/경쟁 조건 | 실제 Kakao 계정·GPU 품질 |
+| MySQL migration | V1~V6 이행, 기존 ID 보존, 제약조건·JPA validate | RDS 장애 조치·운영 부하 |
 | Python 실행/연결 도구 | 설정·파일 권한·process 소유권·SSH·복원 보호 | 실제 팀원 PC 접속 성공 |
 | 배포 설정 회귀 | env·Compose·프록시·백업 설정의 계약 | 자동 실배포·실계정 서비스 완주 |
 
@@ -83,6 +101,6 @@ readiness `200`, 인증 없는 내 정보 `401`, 미설정 Kakao code/시연 문
 
 실제 Kakao 앱 설정과 동일 Redirect URI로 한 계정의 로그인부터 확인해야 한다. 최신 프론트의 legacy/V2 요청을 맞추고, AI 담당자 PC의 코드 버전·GPU·가중치·접속 경로와 양방향 사진 GET/callback을 확인해야 한다.
 
-최종 E2E는 **실로그인 → 서로 다른 사진 4장 등록 → 분석 → 사용자 보정 → 재구성 → 가구 수동 배치 → GLB 업로드 완료 → 매물 공개·재조회**다. 성공/실패 상태와 자산 귀속을 함께 확인할 예정이다. 2026-10-21 현재 실제 Kakao 및 팀원 PC의 이 전체 흐름이 성공했다고 기록하지 않는다.
+최종 E2E는 **실로그인 → 서로 다른 사진 4장 등록 → 분석 → 사용자 보정 → 재구성 → 가구 수동 배치 → GLB 업로드 완료 → 매물 공개·재조회**다. 성공/실패 상태와 자산 귀속을 함께 확인할 예정이다. 이 문서의 2026-12-03 갱신은 백엔드 결과 회수 검증이다. 실제 Kakao 및 팀원 PC의 새 추론을 포함한 이 전체 흐름이 새로 성공했다고 기록하지 않는다.
 
 사진·모델·DB dump·비밀 설정·접속 로그는 공개 자료에 포함하지 않는다. 설계 판단과 경계는 [설계 사례](engineering-cases.md)의 코드·테스트 링크로 확인할 수 있다.

@@ -11,6 +11,7 @@ import java.time.LocalDateTime
 import java.util.Optional
 
 interface OutboxEventRepository : JpaRepository<OutboxEvent, Long> {
+    fun existsByAggregateIdAndEventTypeAndStatusIn(aggregateId: String, eventType: OutboxEventType, status: Collection<OutboxStatus>): Boolean
     fun findByIdempotencyKey(idempotencyKey: String): Optional<OutboxEvent>
 
     fun countByStatus(status: OutboxStatus): Long

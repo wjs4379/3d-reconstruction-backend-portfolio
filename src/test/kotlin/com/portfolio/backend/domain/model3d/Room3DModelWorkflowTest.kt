@@ -1,6 +1,7 @@
 package com.portfolio.backend.domain.model3d
 
 import com.portfolio.backend.domain.model3d.outbox.OutboxEventRepository
+import com.portfolio.backend.domain.model3d.recovery.AiResultRecoveryTracker
 import com.portfolio.backend.domain.property.Property
 import com.portfolio.backend.domain.room.AiWebhookRequest
 import com.portfolio.backend.domain.room.RenderStatus
@@ -41,7 +42,8 @@ class Room3DModelWorkflowTest {
             jsonMapper = JsonMapper.builder().build(),
             transactionOperations = TransactionOperations.withoutTransaction(),
             outboxEnabled = false,
-            webhookUrl = "http://localhost:8080/api/webhook"
+            webhookUrl = "http://localhost:8080/api/webhook",
+            recoveryTracker = Mockito.mock(AiResultRecoveryTracker::class.java)
         )
     }
 

@@ -1,6 +1,8 @@
 package com.portfolio.backend.domain.model3d
 
 import com.portfolio.backend.domain.model3d.outbox.OutboxEventRepository
+import com.portfolio.backend.domain.model3d.recovery.AiResultRecoveryTracker
+import com.portfolio.backend.domain.model3d.recovery.AiResultPhase
 import com.portfolio.backend.domain.property.Property
 import com.portfolio.backend.domain.room.AiWebhookPhase
 import com.portfolio.backend.domain.room.AiWebhookRequest
@@ -24,6 +26,7 @@ class Room3DModelServiceTest {
     private lateinit var room3DModelRepository: Room3DModelRepository
     private lateinit var outboxEventRepository: OutboxEventRepository
     private lateinit var aiServerClient: AiServerClient
+    private lateinit var recoveryTracker: AiResultRecoveryTracker
     private lateinit var jsonMapper: JsonMapper
     private lateinit var service: Room3DModelService
 
@@ -35,6 +38,7 @@ class Room3DModelServiceTest {
         room3DModelRepository = Mockito.mock(Room3DModelRepository::class.java)
         outboxEventRepository = Mockito.mock(OutboxEventRepository::class.java)
         aiServerClient = Mockito.mock(AiServerClient::class.java)
+        recoveryTracker = Mockito.mock(AiResultRecoveryTracker::class.java)
         jsonMapper = JsonMapper.builder().build()
 
         service = Room3DModelService(
@@ -45,7 +49,8 @@ class Room3DModelServiceTest {
             jsonMapper = jsonMapper,
             transactionOperations = TransactionOperations.withoutTransaction(),
             outboxEnabled = false,
-            webhookUrl = "http://localhost:8080/api/webhook"
+            webhookUrl = "http://localhost:8080/api/webhook",
+            recoveryTracker = recoveryTracker
         )
     }
 
@@ -276,6 +281,132 @@ class Room3DModelServiceTest {
 
         assertEquals(ModelStatus.RECONSTRUCTING, response.status)
         assertEquals(null, response.roomData)
+    }
+
+    @Test
+    fun `수동 결과 재조회는 다른 AI 작업 ID의 완료 좌표를 반영하지 않는다`() {
+        val original = wireJson("ai")
+        val model = createModel(ModelStatus.RECONSTRUCTING).apply { roomData = original }
+        Mockito.`when`(room3DModelRepository.findById(10L)).thenReturn(Optional.of(model))
+        Mockito.`when`(aiServerClient.getRoom(aiRoomId)).thenReturn(AiRoomResponseDto(
+            id = "another-ai-room-id", status = "completed",
+            finalVertices = wireVertices(), finalEdges = wireEdges()
+        ))
+
+        assertThrows(IllegalArgumentException::class.java) {
+            service.refreshFromAi(1L, 10L)
+        }
+
+        assertEquals(ModelStatus.RECONSTRUCTING, model.status)
+        assertEquals(original, model.roomData)
+        assertEquals(null, model.modelUrl)
+        Mockito.verify(room3DModelRepository, Mockito.never()).findByIdAndRoomId(10L, 1L)
+    }
+
+    @Test
+    fun `수동 분석 결과 조회 중 재구성이 시작되면 늦은 분석 실패로 새 단계를 실패시키지 않는다`() {
+        val corrected = wireJson("ai", "corrected")
+        val model = createModel(ModelStatus.ANALYZING).apply {
+            sourceType = ModelSourceType.AI_PIPELINE
+        }
+        Mockito.`when`(room3DModelRepository.findById(10L)).thenReturn(Optional.of(model))
+        Mockito.`when`(room3DModelRepository.findByIdAndRoomId(10L, 1L)).thenReturn(Optional.of(model))
+        Mockito.`when`(aiServerClient.getRoom(aiRoomId)).thenAnswer {
+            // The analysis webhook and a correction request advanced the stage while GET was in flight.
+            model.status = ModelStatus.RECONSTRUCTING
+            model.roomData = corrected
+            AiRoomResponseDto(id = aiRoomId, status = "failed")
+        }
+
+        val response = service.refreshFromAi(1L, 10L)
+
+        assertEquals(ModelStatus.RECONSTRUCTING, response.status)
+        assertEquals(ModelStatus.RECONSTRUCTING, model.status)
+        assertEquals(corrected, model.roomData)
+        assertEquals(null, model.failureOrigin)
+        assertEquals(null, model.failurePhase)
+        Mockito.verify(aiServerClient).getRoom(aiRoomId)
+    }
+
+    @Test
+    fun `재구성 명령 전송 실패는 수동 재조회로 확인한 실제 최종 좌표로만 복구한다`() {
+        val model = createModel(ModelStatus.FAILED).apply {
+            sourceType = ModelSourceType.AI_PIPELINE
+            failureOrigin = ModelFailureOrigin.DISPATCH
+            failurePhase = AiResultPhase.RECONSTRUCT
+            roomData = wireJson("ai")
+        }
+        val finalVertex = VertexDto("recovered-final", 4.0, 3.0, 2.5)
+        Mockito.`when`(room3DModelRepository.findById(10L)).thenReturn(Optional.of(model))
+        Mockito.`when`(room3DModelRepository.findByIdAndRoomId(10L, 1L)).thenReturn(Optional.of(model))
+        Mockito.`when`(aiServerClient.getRoom(aiRoomId)).thenReturn(AiRoomResponseDto(
+            id = aiRoomId, status = "completed",
+            finalVertices = wireVertices(finalVertex), finalEdges = wireEdges(finalVertex.id)
+        ))
+
+        val response = service.refreshFromAi(1L, 10L)
+
+        assertEquals(ModelStatus.WAITING_FOR_MODEL_UPLOAD, response.status)
+        assertEquals(ModelStatus.WAITING_FOR_MODEL_UPLOAD, model.status)
+        assertEquals(null, model.failureOrigin)
+        assertEquals(null, model.failurePhase)
+        assertEquals(null, model.modelUrl)
+        val data = response.roomData as Map<*, *>
+        val recovered = (data["finalVertices"] as List<*>).first() as Map<*, *>
+        assertEquals("recovered-final", recovered["id"])
+        assertEquals(4.0, recovered["x"])
+        assertEquals(1, (data["finalEdges"] as List<*>).size)
+        Mockito.verify(recoveryTracker).resume(model)
+        Mockito.verify(aiServerClient).getRoom(aiRoomId)
+    }
+
+    @Test
+    fun `AI 계산 실패 또는 실패 출처가 불명확한 작업은 수동 재조회로 되살리지 않는다`() {
+        for (origin in listOf(ModelFailureOrigin.AI, null)) {
+            val original = wireJson("ai")
+            val phase = if (origin == null) null else AiResultPhase.RECONSTRUCT
+            val model = createModel(ModelStatus.FAILED).apply {
+                failureOrigin = origin
+                failurePhase = phase
+                roomData = original
+            }
+            Mockito.`when`(room3DModelRepository.findById(10L)).thenReturn(Optional.of(model))
+
+            val response = service.refreshFromAi(1L, 10L)
+
+            assertEquals(ModelStatus.FAILED, response.status)
+            assertEquals(ModelStatus.FAILED, model.status)
+            assertEquals(origin, model.failureOrigin)
+            assertEquals(phase, model.failurePhase)
+            assertEquals(original, model.roomData)
+        }
+        Mockito.verifyNoInteractions(aiServerClient, recoveryTracker)
+        Mockito.verify(room3DModelRepository, Mockito.never()).findByIdAndRoomId(10L, 1L)
+    }
+
+    @Test
+    fun `전송 실패 작업의 AI 진행 응답이나 좌표 없는 성공 응답은 복구로 처리하지 않는다`() {
+        for (status in listOf("processing", "completed")) {
+            val original = wireJson("ai")
+            val model = createModel(ModelStatus.FAILED).apply {
+                failureOrigin = ModelFailureOrigin.DISPATCH
+                failurePhase = AiResultPhase.RECONSTRUCT
+                roomData = original
+            }
+            Mockito.`when`(room3DModelRepository.findById(10L)).thenReturn(Optional.of(model))
+            Mockito.`when`(room3DModelRepository.findByIdAndRoomId(10L, 1L)).thenReturn(Optional.of(model))
+            Mockito.`when`(aiServerClient.getRoom(aiRoomId)).thenReturn(AiRoomResponseDto(
+                id = aiRoomId, status = status
+            ))
+
+            val response = service.refreshFromAi(1L, 10L)
+
+            assertEquals(ModelStatus.FAILED, response.status)
+            assertEquals(ModelFailureOrigin.DISPATCH, model.failureOrigin)
+            assertEquals(AiResultPhase.RECONSTRUCT, model.failurePhase)
+            assertEquals(original, model.roomData)
+            assertEquals(null, model.modelUrl)
+        }
     }
 
     @Test

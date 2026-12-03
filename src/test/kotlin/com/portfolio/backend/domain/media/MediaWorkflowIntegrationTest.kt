@@ -3,6 +3,8 @@ package com.portfolio.backend.domain.media
 import com.portfolio.backend.common.ApiException
 import com.portfolio.backend.domain.listing.*
 import com.portfolio.backend.domain.model3d.*
+import com.portfolio.backend.domain.model3d.recovery.AiResultRecoveryTracker
+import com.portfolio.backend.domain.model3d.recovery.AiResultRecoveryProperties
 import com.portfolio.backend.domain.location.LocationService
 import com.portfolio.backend.domain.location.KakaoLocationProvider
 import com.portfolio.backend.domain.room.AiWebhookPhase
@@ -299,9 +301,12 @@ class MediaWorkflowIntegrationTest @Autowired constructor(
             return delegate.putFinal(key,bytes,contentType)
         }
     }
-    @TestConfiguration class JsonConfig {
+    @TestConfiguration
+    @Import(AiResultRecoveryTracker::class, AiResultRecoveryProperties::class)
+    class JsonConfig {
         @Bean @Primary fun inspectableStorage(@Qualifier("mediaStorage") storage:MediaStorage)=InspectableStorage(storage)
         @Bean fun jsonMapper():JsonMapper=JsonMapper.builder().build()
+        @Bean fun recoveryClock():java.time.Clock=java.time.Clock.systemDefaultZone()
         @Bean @ConditionalOnMissingBean(TransactionOperations::class)
         fun transactionOperations(manager:PlatformTransactionManager):TransactionOperations=TransactionTemplate(manager)
     }
