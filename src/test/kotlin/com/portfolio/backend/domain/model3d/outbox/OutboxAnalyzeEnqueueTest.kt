@@ -7,6 +7,7 @@ import com.portfolio.backend.domain.model3d.ModelStatus
 import com.portfolio.backend.domain.model3d.Room3DModel
 import com.portfolio.backend.domain.model3d.Room3DModelRepository
 import com.portfolio.backend.domain.model3d.Room3DModelService
+import com.portfolio.backend.domain.model3d.recovery.AiResultRecoveryTracker
 import com.portfolio.backend.domain.property.Property
 import com.portfolio.backend.domain.room.Room
 import com.portfolio.backend.domain.room.RoomRepository
@@ -53,7 +54,8 @@ class OutboxAnalyzeEnqueueTest {
             jsonMapper = jsonMapper,
             transactionOperations = TransactionOperations.withoutTransaction(),
             outboxEnabled = true,
-            webhookUrl = "http://localhost:8080/api/webhook"
+            webhookUrl = "http://localhost:8080/api/webhook",
+            recoveryTracker = Mockito.mock(AiResultRecoveryTracker::class.java)
         )
 
         val response = service.analyzeRoom(1L, AnalyzeModelRequest(imageUrls))

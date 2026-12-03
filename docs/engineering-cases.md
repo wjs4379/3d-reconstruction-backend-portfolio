@@ -4,7 +4,7 @@
 
 건물 `Property`, 거래 대상 `Unit`, 호실 안의 공간 `Room/Space`, 생성 버전 `Room3DModel`, 거래 조건·공개 상태 `Listing`을 구분한다. 새 분석이 실패해도 매물에서 선택한 기존 완료 모델은 유지한다.
 
-아래는 검토·로컬 재현에서 발견한 문제와 설계 선택이다. 운영 사용자에게 발생한 장애나 개인이 직접 클릭한 시험으로 확대하지 않는다. 실행 날짜와 검증 범위는 [검증 기록](validation.md)을 따른다.
+아래는 검토·로컬 재현에서 발견한 문제와 설계 선택이다. 2026-12-03 결과 회수는 후속 개선이며 이전 활동 기간의 구현으로 소급하지 않는다. 운영 사용자에게 발생한 장애나 개인이 직접 클릭한 시험으로 확대하지 않는다. 실행 날짜와 검증 범위는 [검증 기록](validation.md)을 따른다.
 
 ## 1. 사진 네 장을 “ID 네 개”보다 강한 입력 계약으로 만들기
 
@@ -35,7 +35,7 @@ ANALYZING → WAITING_FOR_CORRECTION → RECONSTRUCTING
           → WAITING_FOR_MODEL_UPLOAD → SUCCESS
 ```
 
-AI의 좌표 생성 완료와 검증된 GLB 저장 완료는 다르다. callback은 `ANALYZE/RECONSTRUCT` 단계·현재 상태·유효한 좌표를 확인한다. 지연 알림으로 최종 좌표나 완료 파일을 바꾸지 않고, callback 유실은 상태 조회로 보완한다.
+AI의 좌표 생성 완료와 검증된 GLB 저장 완료는 다르다. callback은 `ANALYZE/RECONSTRUCT` 단계·현재 상태·유효한 좌표를 확인한다. 지연 알림으로 최종 좌표나 완료 파일을 바꾸지 않고, callback 유실은 아래의 별도 결과 회수 경로로 보완한다. Outbox의 `SENT`는 AI 요청 접수이며 연산 완료가 아니다.
 
 **확인.** Outbox insert 실패의 모델 rollback, 보정 상태와 명령의 원자 commit, ACK 유실 뒤 lease 만료 재전송, stale token 거부, callback 단계 불일치·순서 변경·좌표 키 누락·잘못된 좌표 구조 거부를 검사한다.
 
@@ -44,6 +44,24 @@ AI의 좌표 생성 완료와 검증된 GLB 저장 완료는 다르다. callback
 코드: [Outbox 전달](../src/main/kotlin/com/portfolio/backend/domain/model3d/outbox/OutboxDispatchService.kt), [선점·조건부 반영](../src/main/kotlin/com/portfolio/backend/domain/model3d/outbox/OutboxEventRepository.kt), [상태 전이](../src/main/kotlin/com/portfolio/backend/domain/model3d/Room3DModelService.kt).
 
 검사: [트랜잭션](../src/test/kotlin/com/portfolio/backend/domain/model3d/outbox/OutboxTransactionIntegrationTest.kt), [보정 재전송](../src/test/kotlin/com/portfolio/backend/domain/model3d/outbox/OutboxCorrectionRecoveryIntegrationTest.kt), [모델 흐름](../src/test/kotlin/com/portfolio/backend/domain/model3d/Room3DModelWorkflowTest.kt).
+
+### 2-1. AI는 완료했지만 callback이 도착하지 않은 작업 회수하기
+
+**문제.** 명령 전송이 성공해도 AI 결과 통지는 유실될 수 있다. 일반 상태 GET은 DB만 읽으므로 DB가 미완료 상태라면 브라우저가 계속 조회해도 결과가 나타나지 않는다. Outbox 전송 재시도만으로 이 문제를 해결했다고 볼 수 없다.
+
+**선택.** 2026-12-03 후속 개선에서 명령 전달과 분리한 영속 결과 회수 작업을 추가했다. `(modelId, phase)`별 task를 DB에 두고 `AiResultRecoveryTracker`가 등록·기존 작업 발견, `AiResultRecoveryWorker`가 스케줄 실행, `AiResultRecoveryService`가 선점·조건부 반영을 담당한다. AI에 같은 `aiRoomId`로 GET하고, 응답을 기존 상태 전이 경로에 반영한다. 프론트 요청이 없어도 동작한다.
+
+HTTP는 DB 트랜잭션 밖에서 수행한다. 반영 시 lease·token·모델·단계·좌표를 재확인해 이전 Worker나 분석 결과가 재구성 결과를 덮지 못하게 한다. 정상 처리 중 상태와 조회 오류를 구분하고 연속 오류 한도·backoff·관찰 기한을 둔다. 원자적인 등록은 이미 진행 중인 작업의 횟수나 기한을 리셋하지 않는다.
+
+**실패 의미.** 결과 조회의 `EXHAUSTED`는 GPU 실패로 간주하지 않는다. 401/403이나 한도 초과는 자동 확인을 중단하고 `resultRecovery`로 이유를 반환한다. 늦은 정상 callback은 계속 처리할 수 있고, 사용자가 명시한 refresh는 아직 미완료인 대상 단계의 조회를 재개할 수 있다. 일반 GET은 재시도 한도를 초기화하지 않는다. 전달 실패로 분류된 모델과 AI가 직접 실패를 확정한 모델도 구분한다.
+
+**확인.** 공개 익명화 사본의 2026-12-03 재검사에서 callback 없는 분석·재구성 결과 회수, 프론트 미호출, 만료 lease 재선점, stale token·단계·ID·좌표 거부, 오류 한도·401/403·기한 만료와 늦은 callback을 검사했다. 실제 `@Scheduled` 실행 → loopback AI HTTP GET → 모델 DB 반영도 확인했다. 실행 조건과 날짜별 범위는 [검증 기록](validation.md)을 따른다.
+
+**한계.** 결과 조회는 AI에 저장된 상태를 확인한다. AI가 작업 자체를 잃었거나 결과를 보존하지 않으면 백엔드만으로 계산 결과를 복원할 수 없다. 실제 GPU 추론·운영 재배포를 검증한 항목은 아니다. 최종 좌표 회수 뒤에도 검증된 GLB가 저장돼야 모델 `SUCCESS`가 된다.
+
+코드: [Worker](../src/main/kotlin/com/portfolio/backend/domain/model3d/recovery/AiResultRecoveryWorker.kt), [선점·결과 반영](../src/main/kotlin/com/portfolio/backend/domain/model3d/recovery/AiResultRecoveryService.kt), [등록·재개](../src/main/kotlin/com/portfolio/backend/domain/model3d/recovery/AiResultRecoveryTracker.kt), [V6 이행](../src/main/resources/db/migration/V6__ai_result_recovery.sql).
+
+검사: [결과 회수 통합](../src/test/kotlin/com/portfolio/backend/domain/model3d/recovery/AiResultRecoveryIntegrationTest.kt), [실제 스케줄·HTTP](../src/test/kotlin/com/portfolio/backend/domain/model3d/recovery/AiResultRecoveryScheduledHttpTest.kt).
 
 ## 3. 업로드 URL이 아닌 검증한 bytes를 완료 자산으로 고정하기
 
@@ -65,7 +83,7 @@ AI의 좌표 생성 완료와 검증된 GLB 저장 완료는 다르다. callback
 
 **문제.** H2 메모리 시연은 재시작하면 사용자·매물·문의·선택 모델이 사라졌다. 파일만 남겨도 소유권과 도메인 연결은 복구되지 않는다. 백업 성공 메시지와 복원 가능 여부도 서로 다른 문제였다.
 
-**선택.** MySQL과 Flyway V1~V5, `ddl-auto=validate`, 영속 media를 사용한다. 기존 데이터를 자동 baseline하거나 `update`로 우회하지 않고 별도 환경에서 이행을 검사한다.
+**선택.** MySQL과 Flyway V1~V6, `ddl-auto=validate`, 영속 media를 사용한다. 기존 데이터를 자동 baseline하거나 `update`로 우회하지 않고 별도 환경에서 이행을 검사한다.
 
 백업은 writer를 멈춘 구간의 DB·파일·AI 상태를 보존한다. 복원 도구는 입력 소유권·권한·archive 경로·SHA를 먼저 검사한 뒤 새 schema와 제한 계정에 import한다. 전체 테이블의 행·DDL fingerprint, 외래키 orphan과 실제 media를 대조한다. schema 이름의 `_`가 권한 wildcard로 해석되지 않게 처리한다.
 

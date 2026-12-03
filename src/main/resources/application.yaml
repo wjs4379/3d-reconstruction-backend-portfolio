@@ -37,6 +37,19 @@ app:
     pipeline-enabled: ${AI_PIPELINE_ENABLED:false}
     service-key: ${AI_SERVICE_KEY:}
     backend-base-url: ${APP_BACKEND_BASE_URL:}
+    result-recovery:
+      # Automatic result GETs are independent from Outbox command delivery.
+      enabled: ${AI_RESULT_RECOVERY_ENABLED:${app.ai.pipeline-enabled}}
+      worker-enabled: ${AI_RESULT_RECOVERY_WORKER_ENABLED:true}
+      fixed-delay-ms: ${AI_RESULT_RECOVERY_FIXED_DELAY_MS:5000}
+      grace-period-ms: ${AI_RESULT_RECOVERY_GRACE_PERIOD_MS:60000}
+      poll-interval-ms: ${AI_RESULT_RECOVERY_POLL_INTERVAL_MS:30000}
+      lease-ms: ${AI_RESULT_RECOVERY_LEASE_MS:60000}
+      max-wait-ms: ${AI_RESULT_RECOVERY_MAX_WAIT_MS:3600000}
+      max-consecutive-failures: ${AI_RESULT_RECOVERY_MAX_FAILURES:5}
+      base-backoff-ms: ${AI_RESULT_RECOVERY_BASE_BACKOFF_MS:5000}
+      max-backoff-ms: ${AI_RESULT_RECOVERY_MAX_BACKOFF_MS:300000}
+      batch-size: ${AI_RESULT_RECOVERY_BATCH_SIZE:2}
   cors:
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173}
   furniture:

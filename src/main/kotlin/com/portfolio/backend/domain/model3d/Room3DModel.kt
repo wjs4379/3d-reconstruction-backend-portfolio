@@ -1,6 +1,7 @@
 package com.portfolio.backend.domain.model3d
 
 import com.portfolio.backend.domain.room.Room
+import com.portfolio.backend.domain.model3d.recovery.AiResultPhase
 import jakarta.persistence.*
 import org.hibernate.annotations.JdbcTypeCode
 import org.hibernate.type.SqlTypes
@@ -9,6 +10,7 @@ import java.time.LocalDateTime
 import java.util.UUID
 
 enum class ModelSourceType { LEGACY_AI, AI_PIPELINE, MANUAL_UPLOAD }
+enum class ModelFailureOrigin { DISPATCH, AI }
 
 // 상태 관리를 위한 Enum 추가
 enum class ModelStatus {
@@ -20,7 +22,10 @@ enum class ModelStatus {
     FAILED                   // 실패
 }
 @Entity
-@Table(name = "room_3d_models")
+@Table(
+    name = "room_3d_models",
+    indexes = [Index(name = "idx_model_recovery_discovery", columnList = "status,uploaded_at,model_id")]
+)
 class Room3DModel(
     @Id @GeneratedValue(strategy = GenerationType.IDENTITY)
     @Column(name = "model_id")
@@ -67,5 +72,16 @@ class Room3DModel(
     var roomData: String? = null,
 
     @Column(name = "uploaded_at", nullable = false)
-    var uploadedAt: LocalDateTime = LocalDateTime.now()
+    var uploadedAt: LocalDateTime = LocalDateTime.now(),
+
+    // A failed delivery is distinguishable from an AI-reported computation failure.
+    @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
+    @Column(name = "failure_origin", length = 20)
+    var failureOrigin: ModelFailureOrigin? = null,
+
+    @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
+    @Column(name = "failure_phase", length = 20)
+    var failurePhase: AiResultPhase? = null
 )

@@ -32,6 +32,7 @@
 | 건물·방·거래 조건이 섞여 확장하기 어려움 | Property·Unit·Space·Listing 분리, 매물별 거래 조건·상태 | [UnitService](src/main/kotlin/com/portfolio/backend/domain/unit/UnitService.kt), [ListingService](src/main/kotlin/com/portfolio/backend/domain/listing/ListingService.kt) |
 | 요청의 작성자 ID나 외부 파일 URL을 신뢰 | JWT 사용자·소유권 검사, 검증된 MediaAsset ID로 연결 | [SecurityConfig](src/main/kotlin/com/portfolio/backend/security/SecurityConfig.kt), [ManagedModelService](src/main/kotlin/com/portfolio/backend/domain/model3d/ManagedModelService.kt) |
 | AI 요청이 DB 커밋 직후 유실되거나 과도하게 전달됨 | 분석·보정/재구성 명령을 Outbox에 저장하고 제한된 Worker가 재시도 | [OutboxDispatchService](src/main/kotlin/com/portfolio/backend/domain/model3d/outbox/OutboxDispatchService.kt) |
+| AI 계산은 끝났지만 완료 callback이 도착하지 않음 | 별도 Worker가 AI 결과를 조회하고 DB에 반영. 단계별 lease·backoff·조회 한도로 중복·늦은 응답 제어 | [AiResultRecoveryService](src/main/kotlin/com/portfolio/backend/domain/model3d/recovery/AiResultRecoveryService.kt), [실제 스케줄·HTTP 검사](src/test/kotlin/com/portfolio/backend/domain/model3d/recovery/AiResultRecoveryScheduledHttpTest.kt) |
 | 지연 콜백이 최신 상태와 결과를 되돌림 | 모델·단계별 전이 검사, 행 잠금과 조건부 갱신 | [Room3DModelService](src/main/kotlin/com/portfolio/backend/domain/model3d/Room3DModelService.kt) |
 | 확장자·파일 크기만으로 업로드를 신뢰 | 실제 이미지·GLB 구조 검증, 불변 최종 키·SHA·S3 버전 기록 | [MediaService](src/main/kotlin/com/portfolio/backend/domain/media/MediaService.kt), [GlbValidation](src/main/kotlin/com/portfolio/backend/domain/media/GlbValidation.kt) |
 | 사진 보정이 이미지 밖 좌표나 다른 사진을 참조 | 서버가 확인한 이미지 크기·사진 귀속·원본 점 식별자 검사 | [ManagedModelService](src/main/kotlin/com/portfolio/backend/domain/model3d/ManagedModelService.kt) |
@@ -47,8 +48,9 @@ flowchart LR
     subgraph Backend["Kotlin / Spring Boot"]
         API["인증 · 부동산 · 미디어 · 모델 API"]
         W["Outbox Worker · 동시성 제한 / 재시도"]
+        R["Result Recovery Worker · 완료 응답 누락 회수"]
     end
-    DB[("MySQL · 도메인 / 모델 상태 / Outbox")]
+    DB[("MySQL · 도메인 / 모델 상태 / Outbox / 회수 이력")]
     FILE[("영속 Local volume 또는 private S3")]
     AI["팀 AI 서버 · 사진 분석 / 방 좌표 재구성"]
     OAUTH["OAuth / 주소 제공자"]
@@ -58,12 +60,15 @@ flowchart LR
     API --> OAUTH
     W -->|"커밋된 명령 선점"| DB
     W -->|"인증된 요청 · 고정 멱등성 키"| AI
+    R -->|"기한·lease 선점 / 결과 저장"| DB
+    R -->|"GET · 동일 작업의 상태·좌표 조회"| AI
     AI -->|"인증된 원본 읽기 · 단계별 Webhook"| API
 ```
 
 기능별 패키지와 Controller → Service → Repository 계층을 둔 **기능별 패키지로 나눈 단일 애플리케이션**입니다. 웹 서비스의 정합성은 하나의 MySQL 트랜잭션에서 관리하고, 장시간 GPU 계산은 별도 AI 서버가 담당합니다. 현재 요청 처리에 Redis·Kafka는 사용하지 않습니다.
 
 - **상태와 외부 요청:** 모델 상태와 불변 Outbox 명령을 함께 커밋하고, HTTP 전송은 선점 트랜잭션 밖에서 실행합니다. lease·lock token으로 오래된 Worker의 반영을 막습니다.
+- **누락된 완료 응답:** Outbox의 `SENT`는 AI의 요청 접수입니다. 별도 결과 회수 Worker가 프론트의 요청 없이도 미완료 모델을 찾아 AI를 조회하고 DB를 갱신합니다. 조회 한도에 도달하면 `EXHAUSTED`로 기록하며, 이를 AI 계산 실패로 단정하지 않습니다. 유효한 늦은 callback이나 명시적 refresh는 계속 처리할 수 있습니다.
 - **완료 조건:** AI 최종 좌표 생성은 `WAITING_FOR_MODEL_UPLOAD`, 검증 GLB 연결까지 완료해야 `SUCCESS`입니다. HTTP 접수와 최종 완료를 구분합니다.
 - **파일과 DB:** 실제 바이트는 Local/S3, 귀속·크기·해시·버전은 DB에 보존합니다. 업로드 완료 시 검증한 파일을 불변 키로 고정합니다.
 - **공개 경계:** 공개 매물에 선택된 사진·완료 모델만 제공합니다. 내부 AI 파일 읽기·Webhook은 서비스 키를 확인하며 공개 nginx 진입에서는 차단합니다.
@@ -86,6 +91,7 @@ Outbox는 **at-least-once 전달**입니다. 동일 요청의 재전송이 가�
 | POST `/api/v2/media/upload-sessions/{id}/complete` | 실제 파일 검증·완료 모델 연결 |
 | POST `/api/v2/spaces/{spaceId}/models/analyze` | 사진 asset ID 4개로 분석 접수 |
 | GET `/api/v2/spaces/{spaceId}/models/{modelId}` | 명시적 모델 상태·좌표 조회 |
+| POST `/api/v2/spaces/{spaceId}/models/{modelId}/refresh` | AI 결과를 즉시 조회·저장하고, 대상 단계의 `EXHAUSTED` 자동 조회를 명시적으로 재개 |
 | POST `/api/v2/spaces/{spaceId}/models/{modelId}/reconstruct` | 사진별 사용자 보정·재구성 접수 |
 | GET `/api/v2/furniture` | 가구 6종의 검증 파일 URL·미터 크기·준비 상태 |
 | GET/HEAD `/api/v2/furniture/{type}/content` | 검증한 로컬 GLB·조건부 요청·단일 byte range |
@@ -96,6 +102,8 @@ Outbox는 **at-least-once 전달**입니다. 동일 요청의 재전송이 가�
 | POST `/api/v2/listings/{listingId}/inquiries` | 문의·거래 조건 스냅샷 저장 |
 
 기존 `/api/rooms/**` 등 요청 본문의 사용자 ID를 신뢰하던 경로는 차단합니다. V2는 단순한 URL 이름 변경이 아니라 인증·귀속·파일·모델 식별 규칙의 변경입니다. 전체 계약은 [API 문서](docs/frontend-api-contract.md)를 참고합니다.
+
+일반 GET은 DB를 읽습니다. AI 조회는 자동 Worker 또는 명시적 refresh가 담당하며, 관리 응답의 선택 필드 `resultRecovery`로 단계·조회 상태·횟수·다음 조회 시각을 확인할 수 있습니다.
 
 ## 공개 저장소만으로 실행하기
 
@@ -115,13 +123,17 @@ curl --fail 'http://127.0.0.1:8080/api/v2/listings?page=0&size=5'
 curl -i http://127.0.0.1:8080/api/auth/me
 ```
 
-새 DB에는 Flyway V1–V5가 적용되고 JPA는 `validate`로 일치 여부만 확인합니다. 공개 목록은 빈 결과, 미인증 `/api/auth/me`는 401이 정상입니다. `mysql_data`·`media_data` volume에 DB와 업로드 파일을 보존합니다. 기존 DB를 연결할 때는 별도 백업·복원 환경에서 스키마를 확인한 뒤 적용합니다.
+새 DB에는 Flyway V1–V6가 적용되고 JPA는 `validate`로 일치 여부만 확인합니다. V6는 단계별 AI 결과 회수 이력과 실패 출처를 추가합니다. 공개 목록은 빈 결과, 미인증 `/api/auth/me`는 401이 정상입니다. `mysql_data`·`media_data` volume에 DB와 업로드 파일을 보존합니다. 기존 DB를 연결할 때는 별도 백업·복원 환경에서 스키마를 확인한 뒤 적용합니다.
+
+실제 AI 연결 시 `AI_PIPELINE_ENABLED=true`와 `OUTBOX_WORKER_ENABLED=true`를 함께 설정합니다. 자동 결과 회수도 기본 활성화됩니다. `AI_RESULT_RECOVERY_ENABLED`·`AI_RESULT_RECOVERY_WORKER_ENABLED`로 별도 제어할 수 있으며 조회 간격·재시도·기한 설정은 [.env.example](.env.example)에 있습니다.
 
 실제 로그인을 시험하려면 같은 Kakao 앱의 ID·REST API 키·Client Secret·등록된 Redirect URI를 비공개 `.env`에 설정해야 합니다. 주소 확인에는 서버용 Local API 설정도 필요합니다. 키가 없으면 OAuth는 503으로 거부합니다. production JAR에는 테스트 로그인용 서버가 포함되지 않습니다.
 
 웹 포함 운영 Compose와 `local_demo.py`는 별도 프론트·AI 저장소 및 추가 실행 환경을 요구하는 팀 통합 도구입니다. `real_integration.py`, `local_ai_connection.py`, `ai_teammate_probe.py`는 실제 OAuth·AI PC 연결의 사전 검사와 관리 도구이며, 준비 검사 통과와 실제 추론 성공은 별도입니다.
 
 ## 테스트와 검증 범위
+
+**2026-12-03 보완:** 완료 callback 누락의 자동 회수와 V6 이행, 프론트 미호출·경쟁·실패 한도·늦은 응답에 대한 검사를 추가했습니다. 공개 코드에서 JUnit **216개**(MySQL 이행 8개 포함), Python 배포·운영 도구 **191개**가 통과했습니다. 재검증 조건과 결과는 [검증 기록](docs/validation.md) 및 [비민감 실행 요약](docs/evidence/2026-12-03-validation.json)에서 확인할 수 있습니다.
 
 JDK 21·Docker·Python 3.9 이상이 있으면 다음 검사를 실행할 수 있습니다. Gradle은 저장소 Wrapper를 사용합니다.
 
