@@ -42,7 +42,8 @@ app:
       enabled: ${AI_RESULT_RECOVERY_ENABLED:${app.ai.pipeline-enabled}}
       worker-enabled: ${AI_RESULT_RECOVERY_WORKER_ENABLED:true}
       fixed-delay-ms: ${AI_RESULT_RECOVERY_FIXED_DELAY_MS:5000}
-      grace-period-ms: ${AI_RESULT_RECOVERY_GRACE_PERIOD_MS:60000}
+      grace-period-ms: ${AI_RESULT_RECOVERY_GRACE_PERIOD_MS:}
+      reconstruction-grace-period-ms: ${AI_RESULT_RECOVERY_RECONSTRUCTION_GRACE_PERIOD_MS:}
       poll-interval-ms: ${AI_RESULT_RECOVERY_POLL_INTERVAL_MS:30000}
       lease-ms: ${AI_RESULT_RECOVERY_LEASE_MS:60000}
       max-wait-ms: ${AI_RESULT_RECOVERY_MAX_WAIT_MS:3600000}

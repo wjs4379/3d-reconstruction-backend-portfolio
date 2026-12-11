@@ -42,7 +42,7 @@ class AiResultRecoveryTracker(
         if (!locked.awaitingResult(phase)) return
         val now = LocalDateTime.now(clock)
         tasks.registerIfAbsent(requireNotNull(locked.id), phase.name,
-            now.plusNanos(properties.gracePeriodMs * 1_000_000),
+            now.plusNanos(properties.firstCheckDelayMs(phase) * 1_000_000),
             now.plusNanos(properties.maxWaitMs * 1_000_000), now)
     }
 

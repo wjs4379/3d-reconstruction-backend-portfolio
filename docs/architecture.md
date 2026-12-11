@@ -94,7 +94,11 @@ at-least-once 전달이며 실제 중복 실행 방지는 AI 수신측의 영속
 
 정상 처리 중 응답은 조회 실패로 누적하지 않는다. 일시적인 조회 실패는 backoff로 재시도하고 연속 실패 한도·전체 관찰 기한을 적용한다. 401/403 등 재시도로 해결되지 않는 응답은 자동 조회를 중단한다. 조회 작업의 `EXHAUSTED`는 **결과 확인을 중단했다는 상태**이며 GPU 계산 실패를 뜻하지 않는다. 모델을 임의로 `FAILED`로 바꾸지 않고 늦은 정상 callback도 받아들인다. 실제 AI 실패와 원인 불명의 기존 `FAILED` 모델은 자동으로 되살리지 않으며, 전달 실패로 기록된 모델만 결과를 확인해 복구할 수 있다.
 
-기본값은 초기 유예 60초, 정상 조회 간격 30초, lease 60초, 전체 관찰 기한 1시간, 연속 조회 실패 5회, 오류 backoff 5초~5분이다. `AI_RESULT_RECOVERY_ENABLED`는 기본적으로 `AI_PIPELINE_ENABLED`를 따르고, `AI_RESULT_RECOVERY_WORKER_ENABLED=false`로 스케줄 실행만 중단할 수 있다. 실제 값은 [application.yaml](../src/main/resources/application.yaml)과 [설정 클래스](../src/main/kotlin/com/portfolio/backend/domain/model3d/recovery/AiResultRecoveryProperties.kt)를 기준으로 한다. 공개 기본 실행은 AI 파이프라인이 비활성이라 실제 AI를 호출하지 않는다.
+작업 추적을 시작한 뒤 첫 결과 조회까지 사진 분석은 기본 60초, 보정 후 재구성은 기본 10초를 기다린다. 시연에서 분석보다 일찍 끝난 재구성의 알림을 놓쳤을 때 결과를 더 빨리 가져오기 위한 구분이다. 정상 알림은 도착하는 즉시 반영한다. AI가 여전히 처리 중이면 두 단계 모두 기본 30초 뒤 다시 조회한다. 워커의 스캔 간격은 기본 5초여서 실제 첫 GET은 유예가 지난 뒤의 스캔에서 발생한다.
+
+완료 알림을 누락시킨 로컬 비교에서 첫 조회 유예만 바꿔 재구성 요청 제출부터 DB의 파일 업로드 대기 전환까지 걸린 시간을 측정했다. 실제 Spring 스케줄러와 H2, HTTP 모의 AI를 쓴 한 쌍의 실행에서 공통 60초는 63.2초, 재구성 10초는 14.3초가 걸렸다. 두 경우 모두 기존 결과를 GET 한 번으로 가져왔고 재구성 POST를 추가로 보내지 않았다. 정상 알림이 도착한 재구성에서는 10초 설정이어도 추가 GET이 없었다.
+
+나머지 기본값은 lease 60초, 전체 관찰 기한 1시간, 연속 조회 실패 5회, 오류 backoff 5초~5분이다. 기존 공통 설정 `AI_RESULT_RECOVERY_GRACE_PERIOD_MS`를 명시하면 두 단계에 적용되고, `AI_RESULT_RECOVERY_RECONSTRUCTION_GRACE_PERIOD_MS`를 추가하면 재구성 유예를 별도로 지정할 수 있다. `AI_RESULT_RECOVERY_ENABLED`는 기본적으로 `AI_PIPELINE_ENABLED`를 따르고, `AI_RESULT_RECOVERY_WORKER_ENABLED=false`로 스케줄 실행만 중단할 수 있다. 실제 값은 [application.yaml](../src/main/resources/application.yaml)과 [설정 클래스](../src/main/kotlin/com/portfolio/backend/domain/model3d/recovery/AiResultRecoveryProperties.kt)를 기준으로 한다. 공개 기본 실행은 AI 파이프라인이 비활성이라 실제 AI를 호출하지 않는다.
 
 이 장치는 AI에 이미 보존된 결과를 회수한다. AI가 결과를 영속 보관하는지, 동일 ID 조회가 가능한지, GPU 연산 자체를 재시작할 수 있는지는 별도 AI 서비스 계약이다.
 
