@@ -1,0 +1,47 @@
+
+uniform (450 paired inputs per plan)
+plan,gets,mean_lag_s,p95_lag_s,faster,same,slower,max_extra_gets
+FIXED_30,1320,15.0,28.5,0,450,0,0
+FIXED_10,2610,5.0,9.5,300,150,0,6
+EARLY_THEN_30,1685,14.889,28.5,75,10,365,1
+EXTRA_IN_SLOT,1735,13.611,27.5,25,425,0,1
+GUARDED,1735,13.611,27.5,25,425,0,1
+
+boundary (18 paired inputs per plan)
+plan,gets,mean_lag_s,p95_lag_s,faster,same,slower,max_extra_gets
+FIXED_30,42,16.667,29.999,0,18,0,0
+FIXED_10,67,3.889,9.999,12,6,0,4
+EARLY_THEN_30,51,9.444,29.999,7,2,9,1
+EXTRA_IN_SLOT,55,12.5,29.999,3,15,0,1
+GUARDED,55,12.5,29.999,3,15,0,1
+
+synthetic (80 paired inputs per plan)
+plan,gets,mean_lag_s,p95_lag_s,faster,same,slower,max_extra_gets
+FIXED_30,122,4.497,10.0,0,80,0,0
+FIXED_10,246,3.45,8.8,8,72,0,5
+EARLY_THEN_30,154,3.91,10.0,12,48,20,1
+EXTRA_IN_SLOT,166,3.688,8.8,6,74,0,1
+GUARDED,166,3.688,8.8,6,74,0,1
+
+demo (40 paired inputs per plan)
+plan,gets,mean_lag_s,p95_lag_s,faster,same,slower,max_extra_gets
+FIXED_30,13,6.52,12.622,0,40,0,0
+FIXED_10,13,6.52,12.622,0,40,0,0
+EARLY_THEN_30,13,6.52,12.622,0,40,0,0
+EXTRA_IN_SLOT,13,6.52,12.622,0,40,0,0
+GUARDED,13,6.52,12.622,0,40,0,0
+
+bursts (104 paired inputs per plan)
+plan,gets,mean_lag_s,p95_lag_s,faster,same,slower,max_extra_gets
+FIXED_30,204,18.634,38.3,0,104,0,0
+FIXED_10,239,16.663,38.3,20,78,6,4
+EARLY_THEN_30,219,18.634,38.3,18,71,15,1
+EXTRA_IN_SLOT,223,18.634,38.3,17,73,14,1
+GUARDED,214,17.624,38.3,6,98,0,1
+
+wall clock (observed milliseconds, one pair per plan)
+FIXED_30 40795 40795 4
+FIXED_10 20788 40817 6
+EARLY_THEN_30 15774 45792 5
+EXTRA_IN_SLOT 15794 40787 5
+GUARDED 15755 40804 5
