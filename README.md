@@ -68,7 +68,7 @@ flowchart LR
 기능별 패키지와 Controller → Service → Repository 계층을 둔 **기능별 패키지로 나눈 단일 애플리케이션**입니다. 웹 서비스의 정합성은 하나의 MySQL 트랜잭션에서 관리하고, 장시간 GPU 계산은 별도 AI 서버가 담당합니다. 현재 요청 처리에 Redis·Kafka는 사용하지 않습니다.
 
 - **상태와 외부 요청:** 모델 상태와 불변 Outbox 명령을 함께 커밋하고, HTTP 전송은 선점 트랜잭션 밖에서 실행합니다. lease·lock token으로 오래된 Worker의 반영을 막습니다.
-- **누락된 완료 응답:** Outbox의 `SENT`는 AI의 요청 접수입니다. 별도 결과 회수 Worker가 프론트의 요청 없이도 미완료 모델을 찾아 AI 결과를 DB에 반영합니다. 사진 분석보다 빠르게 끝나는 재구성에서 누락된 완료 알림을 일찍 발견하도록 첫 조회 유예를 분리했습니다. 기본값은 사진 분석 60초, 보정 후 재구성 10초입니다. AI가 계속 처리 중이면 두 단계 모두 30초 뒤 다시 조회합니다. 조회 한도에 도달하면 `EXHAUSTED`로 기록하며, 이를 AI 계산 실패로 단정하지 않습니다. 유효한 늦은 callback이나 명시적 refresh는 계속 처리할 수 있습니다. [단계별 회귀 테스트](src/test/kotlin/com/portfolio/backend/domain/model3d/recovery/AiResultRecoveryGraceTest.kt)
+- **누락된 완료 응답:** Outbox의 `SENT`는 AI의 요청 접수입니다. 별도 결과 회수 Worker가 프론트의 요청 없이도 미완료 모델을 찾아 AI 결과를 DB에 반영합니다. 사진 분석보다 빠르게 끝나는 재구성에서 누락된 완료 알림을 일찍 발견하도록 첫 조회 유예를 분리했습니다. 기본값은 사진 분석 60초, 보정 후 재구성 10초입니다. 처리 중인 분석은 30초마다 확인합니다. 재구성은 10초와 40초 사이에 한 번만 더 확인하되 첫 조회가 5초 이상 밀렸다면 생략합니다. [재조회 간격 실험과 검증](performance/recovery/README.md) 조회 한도에 도달하면 `EXHAUSTED`로 기록하며, 이를 AI 계산 실패로 단정하지 않습니다. 유효한 늦은 callback이나 명시적 refresh는 계속 처리할 수 있습니다. [단계별 회귀 테스트](src/test/kotlin/com/portfolio/backend/domain/model3d/recovery/AiResultRecoveryGraceTest.kt)
 - **완료 조건:** AI 최종 좌표 생성은 `WAITING_FOR_MODEL_UPLOAD`, 검증 GLB 연결까지 완료해야 `SUCCESS`입니다. HTTP 접수와 최종 완료를 구분합니다.
 - **파일과 DB:** 실제 바이트는 Local/S3, 귀속·크기·해시·버전은 DB에 보존합니다. 업로드 완료 시 검증한 파일을 불변 키로 고정합니다.
 - **공개 경계:** 공개 매물에 선택된 사진·완료 모델만 제공합니다. 내부 AI 파일 읽기·Webhook은 서비스 키를 확인하며 공개 nginx 진입에서는 차단합니다.

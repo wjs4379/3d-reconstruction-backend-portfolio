@@ -16,7 +16,7 @@ import java.util.UUID
 
 data class ClaimedAiResultRecovery(
     val id: Long, val modelId: Long, val aiRoomId: String,
-    val phase: AiResultPhase, val lockToken: String
+    val phase: AiResultPhase, val lockToken: String, val scheduledAt: LocalDateTime?
 )
 
 /** Claims and applies are short transactions. AI HTTP never runs inside either. */
@@ -54,12 +54,14 @@ class AiResultRecoveryService(
                 }
                 else -> {
                     val token = UUID.randomUUID().toString()
+                    // Capture the scheduling instant before the lease overwrites updatedAt.
+                    val scheduledAt = task.updatedAt.takeIf { task.status == AiResultRecoveryStatus.WAITING }
                     task.status = AiResultRecoveryStatus.CHECKING
                     task.lockToken = token
                     task.lockedUntil = now.plusNanos(properties.leaseMs * 1_000_000)
                     task.checkCount += 1
                     task.updatedAt = now
-                    ClaimedAiResultRecovery(requireNotNull(task.id), task.modelId, model.aiRoomId, task.phase, token)
+                    ClaimedAiResultRecovery(requireNotNull(task.id), task.modelId, model.aiRoomId, task.phase, token, scheduledAt)
                 }
             }
         }
@@ -75,13 +77,13 @@ class AiResultRecoveryService(
         }
         pipeline.validateRecoveryResult(claimed.aiRoomId, claimed.phase, result)
         pipeline.applyRefreshedAiResult(model, result)
-        task.consecutiveFailures = 0
-        task.lastErrorCode = null; task.lastError = null
         if (!model.awaitingResult(claimed.phase)) resolve(task, now) else {
             task.status = AiResultRecoveryStatus.WAITING
-            task.nextCheckAt = now.plusNanos(properties.pollIntervalMs * 1_000_000)
+            task.nextCheckAt = properties.nextPendingCheckAt(task, claimed.scheduledAt, now)
             task.lockToken = null; task.lockedUntil = null; task.updatedAt = now
         }
+        task.consecutiveFailures = 0
+        task.lastErrorCode = null; task.lastError = null
         return true
     }
 

@@ -1,0 +1,10 @@
+// Add these opt-in experiments only to this invocation's test classpath.
+allprojects {
+    afterEvaluate { project ->
+        project.kotlin.sourceSets.test.kotlin.srcDir('performance/recovery')
+        project.tasks.withType(Test).configureEach {
+            systemProperty 'sun.net.httpserver.nodelay', 'true'
+            outputs.upToDateWhen { false }
+        }
+    }
+}
