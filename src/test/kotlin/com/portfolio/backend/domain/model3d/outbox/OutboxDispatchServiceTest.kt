@@ -2,11 +2,13 @@ package com.portfolio.backend.domain.model3d.outbox
 
 import com.portfolio.backend.domain.model3d.AiAnalyzeRequestDto
 import com.portfolio.backend.domain.model3d.AiCorrectionReconstructRequestDto
+import com.portfolio.backend.domain.model3d.AiDeliveryState
 import com.portfolio.backend.domain.model3d.CorrectionRequestDto
 import com.portfolio.backend.domain.model3d.VertexDto
 import com.portfolio.backend.domain.model3d.AiServerClient
 import com.portfolio.backend.domain.model3d.ModelStatus
 import com.portfolio.backend.domain.model3d.ModelFailureOrigin
+import com.portfolio.backend.domain.model3d.ModelSourceType
 import com.portfolio.backend.domain.model3d.Room3DModelRepository
 import com.portfolio.backend.domain.model3d.recovery.AiResultPhase
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -55,6 +57,27 @@ class OutboxDispatchServiceTest {
         assertEquals(2, claimed.attemptCount)
         assertNotEquals("old-token", claimed.lockToken)
         assertEquals(now.plusSeconds(30), expired.lockedUntil)
+    }
+
+    @Test
+    fun `only a failure reported by AI for the matching phase confirms receipt`() {
+        val fixture = fixture()
+        val retries = (1L..4L).map { event(it, OutboxStatus.PENDING, 1) }
+        Mockito.`when`(fixture.outboxRepository.findReadyForUpdate(
+            OutboxStatus.PENDING, OutboxStatus.PROCESSING, now, PageRequest.of(0, 4)
+        )).thenReturn(retries)
+        val ids = retries.map { it.aggregateId }
+        Mockito.`when`(fixture.modelRepository.findByAiRoomIdInAndSourceTypeNot(ids, ModelSourceType.MANUAL_UPLOAD))
+            .thenReturn(listOf(
+                AiDeliveryState(ids[0], ModelStatus.FAILED, ModelFailureOrigin.AI, AiResultPhase.ANALYZE),
+                AiDeliveryState(ids[1], ModelStatus.FAILED, ModelFailureOrigin.AI, AiResultPhase.RECONSTRUCT),
+                AiDeliveryState(ids[2], ModelStatus.FAILED, ModelFailureOrigin.DISPATCH, AiResultPhase.ANALYZE),
+                AiDeliveryState(ids[3], ModelStatus.FAILED, null, null)
+            ))
+
+        assertEquals(ids.drop(1), fixture.service.claimBatch(4).map { it.aggregateId })
+        assertEquals(OutboxStatus.SENT, retries.first().status)
+        assertEquals(1, retries.first().attemptCount)
     }
 
     @Test
