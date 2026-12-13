@@ -2,7 +2,9 @@ package com.portfolio.backend.domain.model3d.outbox
 
 import com.portfolio.backend.domain.model3d.AiAnalyzeRequestDto
 import com.portfolio.backend.domain.model3d.AiCorrectionReconstructRequestDto
+import com.portfolio.backend.domain.model3d.AiDeliveryState
 import com.portfolio.backend.domain.model3d.AiServerClient
+import com.portfolio.backend.domain.model3d.ModelSourceType
 import com.portfolio.backend.domain.model3d.ModelStatus
 import com.portfolio.backend.domain.model3d.ModelFailureOrigin
 import com.portfolio.backend.domain.model3d.recovery.AiResultPhase
@@ -74,9 +76,24 @@ class OutboxDispatchService(
             now = readyAt,
             pageable = PageRequest.of(0, batchSize)
         )
+        // A callback may have committed even when the HTTP acknowledgement was lost.
+        // Read one projection for all retries without holding a second set of row locks.
+        val retryIds = events.filter { it.attemptCount > 0 }.map { it.aggregateId }
+        val outcomes = if (retryIds.isEmpty()) emptyMap() else
+            room3DModelRepository.findByAiRoomIdInAndSourceTypeNot(retryIds, ModelSourceType.MANUAL_UPLOAD)
+                .associateBy { it.aiRoomId }
         val claimedAt = LocalDateTime.now(clock)
 
-        return events.map { event ->
+        return events.mapNotNull { event ->
+            if (event.attemptCount > 0 && outcomes[event.aggregateId]?.confirmsDelivery(event.eventType) == true) {
+                event.status = OutboxStatus.SENT
+                event.sentAt = claimedAt
+                event.updatedAt = claimedAt
+                event.lockToken = null
+                event.lockedUntil = null
+                event.lastError = null
+                return@mapNotNull null
+            }
             val token = UUID.randomUUID().toString()
             event.status = OutboxStatus.PROCESSING
             event.attemptCount += 1
@@ -94,6 +111,18 @@ class OutboxDispatchService(
                 eventType = event.eventType
             )
         }
+    }
+
+    private fun AiDeliveryState.confirmsDelivery(type: OutboxEventType): Boolean = when (status) {
+        ModelStatus.ANALYZING -> false
+        ModelStatus.WAITING_FOR_CORRECTION, ModelStatus.RECONSTRUCTING -> type == OutboxEventType.AI_ANALYZE
+        ModelStatus.WAITING_FOR_MODEL_UPLOAD, ModelStatus.SUCCESS -> true
+        ModelStatus.FAILED -> failureOrigin == ModelFailureOrigin.AI && failurePhase == type.phase()
+    }
+
+    private fun OutboxEventType.phase() = when (this) {
+        OutboxEventType.AI_ANALYZE -> AiResultPhase.ANALYZE
+        OutboxEventType.AI_CORRECTION_RECONSTRUCT -> AiResultPhase.RECONSTRUCT
     }
 
     /** AI HTTP 호출은 DB 트랜잭션 밖에서 실행됩니다. */
@@ -187,7 +216,7 @@ class OutboxDispatchService(
             failedStatus = ModelStatus.FAILED,
             errorRoomData = errorRoomData,
             failureOrigin = ModelFailureOrigin.DISPATCH,
-            failurePhase = if (claimed.eventType == OutboxEventType.AI_ANALYZE) AiResultPhase.ANALYZE else AiResultPhase.RECONSTRUCT
+            failurePhase = claimed.eventType.phase()
         )
         log.error(
             "Outbox AI request permanently failed. eventId={}, aiRoomId={}, attempts={}, retryable={}",

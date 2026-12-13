@@ -3,6 +3,9 @@ package com.portfolio.backend.domain.model3d.outbox
 import com.portfolio.backend.domain.model3d.*
 import com.portfolio.backend.domain.property.Property
 import com.portfolio.backend.domain.property.PropertyRepository
+import com.portfolio.backend.domain.room.AiWebhookPhase
+import com.portfolio.backend.domain.room.AiWebhookRequest
+import com.portfolio.backend.domain.room.RenderStatus
 import com.portfolio.backend.domain.room.Room
 import com.portfolio.backend.domain.room.RoomRepository
 import com.portfolio.backend.domain.user.User
@@ -78,6 +81,55 @@ class OutboxCorrectionRecoveryIntegrationTest @Autowired constructor(
         Mockito.verify(ai,Mockito.times(2)).sendCorrection(model.aiRoomId,correction,"${original.idempotencyKey}:correction")
         Mockito.verify(ai,Mockito.times(2)).reconstruct(model.aiRoomId,"${original.idempotencyKey}:reconstruct")
     }
+    @Test
+    fun `a committed result before reclaim settles the expired delivery without another send`() {
+        val model = fixture()
+        pipeline.applyCorrectionAndReconstruct(requireNotNull(model.room.id), correction, requireNotNull(model.id))
+        val first = dispatch.claimBatch(100).single { it.aggregateId == model.aiRoomId }
+        val points = listOf(
+            VertexDto(UUID.randomUUID().toString(), 0.0, 0.0, 0.0),
+            VertexDto(UUID.randomUUID().toString(), 1.0, 1.0, 0.0)
+        )
+        val edges = listOf(EdgeDto(UUID.randomUUID().toString(), points[0].id, points[1].id))
+        val result = json.writeValueAsString(mapOf("finalVertices" to points, "finalEdges" to edges))
+        pipeline.handleAiWebhook(AiWebhookRequest(model.aiRoomId, RenderStatus.SUCCESS, result, AiWebhookPhase.RECONSTRUCT))
+
+        val abandoned = command(model)
+        abandoned.lockedUntil = LocalDateTime.now().minusSeconds(1)
+        outbox.saveAndFlush(abandoned)
+        assertTrue(dispatch.claimBatch(100).none { it.id == first.id })
+        val settled = command(model)
+        assertEquals(OutboxStatus.SENT, settled.status)
+        assertEquals(1, settled.attemptCount)
+        assertNotNull(settled.sentAt)
+        assertNull(settled.lockToken)
+        assertNull(settled.lockedUntil)
+        assertFalse(dispatch.markSent(first))
+        assertEquals(ModelStatus.WAITING_FOR_MODEL_UPLOAD, models.findById(requireNotNull(model.id)).orElseThrow().status)
+    }
+
+    @Test
+    fun `reconstruction in progress confirms only the analysis of the same room`() {
+        val model = fixture()
+        pipeline.applyCorrectionAndReconstruct(requireNotNull(model.room.id), correction, requireNotNull(model.id))
+        val retry = command(model)
+        retry.attemptCount = 1
+        outbox.saveAndFlush(retry)
+        val now = LocalDateTime.now()
+        val analysis = outbox.saveAndFlush(OutboxEvent(
+            aggregateId = model.aiRoomId, eventType = OutboxEventType.AI_ANALYZE, payload = "{}",
+            attemptCount = 1, lastError = "timeout", nextAttemptAt = now.minusSeconds(1), createdAt = now, updatedAt = now
+        ))
+
+        val claimed = dispatch.claimBatch(100).filter { it.aggregateId == model.aiRoomId }
+        assertEquals(listOf(retry.id), claimed.map { it.id })
+        assertEquals(2, claimed.single().attemptCount)
+        val settled = outbox.findById(requireNotNull(analysis.id)).orElseThrow()
+        assertEquals(OutboxStatus.SENT, settled.status)
+        assertNull(settled.lastError)
+        assertEquals(1, settled.attemptCount)
+    }
+
     private fun command(model:Room3DModel)=outbox.findAll().single { it.aggregateId==model.aiRoomId && it.eventType==OutboxEventType.AI_CORRECTION_RECONSTRUCT }
     private fun fixture():Room3DModel {
         val suffix=UUID.randomUUID().toString()
